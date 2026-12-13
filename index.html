@@ -46,10 +46,18 @@ button{cursor:pointer}
 #topbar{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));border-bottom:1px solid var(--line);flex-wrap:wrap;z-index:6;background:#fff}
 .brand{font-weight:700;white-space:nowrap;font-size:15px}
 #searchRow{display:flex;gap:6px;align-items:center;flex:1 1 320px;min-width:220px;max-width:520px}
-#searchWrap{flex:1;min-width:0}
+#searchWrap{flex:1;min-width:0;position:relative}
+#searchInput{width:100%;border:1px solid var(--line);border-radius:22px;padding:8px 14px 8px 36px;background:#f1f3f4 no-repeat 12px 50%/16px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%235f6368'%3E%3Cpath d='M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z'/%3E%3C/svg%3E")}
+#searchInput:focus{outline:2px solid var(--accent);outline-offset:-1px;background-color:#fff;border-color:transparent}
+#searchInput:disabled{color:var(--sub)}
+.sugg{position:absolute;top:calc(100% + 4px);left:0;right:0;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.16);list-style:none;margin:0;padding:4px 0;z-index:40;max-height:60vh;overflow:auto}
+.sugg li{padding:8px 14px;cursor:pointer;line-height:1.4}
+.sugg li.on,.sugg li:hover{background:#f1f3f4}
+.sugg .main{font-weight:600}
+.sugg .sec{font-size:12px;color:var(--sub)}
+.sugg li.attr{font-size:11px;color:var(--sub);text-align:right;padding:4px 14px 2px;cursor:default;background:none}
 #btnLocateTop{flex:none}
 #searchWrap gmp-place-autocomplete{width:100%}
-#searchFallback{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;color:var(--sub);font-size:13px}
 .group{display:flex;gap:4px;align-items:center}
 .tools{flex-wrap:nowrap}
 .sep{width:1px;height:22px;background:var(--line);margin:0 4px}
@@ -206,7 +214,10 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 <header id="topbar">
   <div class="brand">📍 エリアピン一覧</div>
   <div id="searchRow">
-    <div id="searchWrap"><div id="searchFallback">場所を検索（読み込み中…）</div></div>
+    <div id="searchWrap">
+      <input type="search" id="searchInput" placeholder="住所・場所の名前で移動（Enter で一番上の候補へ）" autocomplete="off" enterkeyhint="search" disabled aria-label="住所・場所の検索" aria-autocomplete="list" aria-controls="searchSugg">
+      <ul class="sugg" id="searchSugg" role="listbox" hidden></ul>
+    </div>
     <button class="btn" id="btnLocateTop" title="現在地に移動">◎ 現在地</button>
   </div>
   <div class="group tools" role="toolbar" aria-label="エリア選択">
@@ -626,7 +637,6 @@ async function initMap() {
     S.settings.view = { center: { lat: c.lat(), lng: c.lng() }, zoom: map.getZoom() };
     saveSettings();
     if (!S.area) scheduleRefresh(); // 表示中の範囲モードのときだけ一覧を更新
-    if (pac) { try { pac.locationBias = map.getBounds(); } catch {} }
   });
   map.addListener('click', onMapClick);
   map.addListener('dblclick', e => { if (S.draw?.type === 'polygon') { e.stop?.(); finishPolygon(); } });
@@ -957,33 +967,137 @@ async function onMapClick(e) {
 /* =====================================================================
  * 場所検索（Places API (New) / PlaceAutocompleteElement）
  * ===================================================================== */
-let pac = null;
+/* 自前の検索欄：Places API (New) の AutocompleteSuggestion で候補を取得
+ * - 候補をクリック、または ↑↓ で選んで Enter
+ * - 候補を選ばずに Enter → 一番上の候補へ移動（候補がなければテキスト検索）
+ * - 日本語入力の変換確定の Enter では移動しない */
+const SEARCH = { lib: null, token: null, items: [], active: -1, seq: 0, pending: null, text: '' };
 async function initPlacesSearch() {
-  const wrap = $('#searchWrap');
+  const input = $('#searchInput'), list = $('#searchSugg');
   try {
-    const { PlaceAutocompleteElement } = await google.maps.importLibrary('places');
-    if (!PlaceAutocompleteElement) throw new Error('PlaceAutocompleteElement が利用できません');
-    pac = new PlaceAutocompleteElement({});
-    pac.setAttribute('placeholder', '住所・場所の名前で移動');
-    try { pac.locationBias = map.getBounds() || map.getCenter(); } catch {}
-    wrap.innerHTML = ''; wrap.appendChild(pac);
-    pac.addEventListener('gmp-select', async ev => { // 現行版
-      try { const place = ev.placePrediction.toPlace(); await fetchAndShowPlace(place); } catch (err) { placesError(err); }
-    });
-    pac.addEventListener('gmp-placeselect', async ev => { // 旧プレビュー版
-      try { await fetchAndShowPlace(ev.place); } catch (err) { placesError(err); }
-    });
+    SEARCH.lib = await google.maps.importLibrary('places');
+    if (!SEARCH.lib.AutocompleteSuggestion) throw new Error('AutocompleteSuggestion が利用できません');
   } catch (err) {
     console.warn(err);
-    $('#searchFallback').textContent = '場所検索を利用できません（Places API (New) を有効にしてください）';
+    input.placeholder = '場所検索を利用できません（Places API (New) を有効にしてください）';
+    return;
   }
+  SEARCH.token = new SEARCH.lib.AutocompleteSessionToken();
+  input.disabled = false;
+  const update = debounce(() => fetchSuggestions(input.value), 200);
+  input.addEventListener('input', () => { if (!input.value.trim()) { closeSugg(); SEARCH.items = []; SEARCH.text = ''; } else update(); });
+  input.addEventListener('focus', () => { if (SEARCH.items.length && input.value.trim() === SEARCH.text) renderSugg(); });
+  input.addEventListener('blur', () => setTimeout(closeSugg, 150));
+  input.addEventListener('keydown', async e => {
+    if (e.isComposing || e.keyCode === 229) return; // 日本語入力の変換中
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!SEARCH.items.length) return;
+      e.preventDefault();
+      if (list.hidden) renderSugg();
+      const n = SEARCH.items.length;
+      SEARCH.active = e.key === 'ArrowDown' ? (SEARCH.active + 1) % n : (SEARCH.active <= 0 ? n - 1 : SEARCH.active - 1);
+      renderSugg();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      await searchEnter(input.value);
+    } else if (e.key === 'Escape') closeSugg();
+  });
+  list.addEventListener('mousedown', e => e.preventDefault()); // クリックで入力欄のフォーカスを外さない
+  list.addEventListener('click', e => {
+    const li = e.target.closest('li[data-i]'); if (!li) return;
+    selectSuggestion(SEARCH.items[+li.dataset.i]);
+  });
+}
+function fetchSuggestions(text) {
+  text = text.trim();
+  if (!text) return Promise.resolve([]);
+  const seq = ++SEARCH.seq;
+  // 候補は2種類を同時に取って組み合わせる
+  //  - 近く：利用者の地域を優先（近くのお店を探すとき用）
+  //  - 世界：世界全体を対象（「パリ」「香港」など海外の地名用。近く優先だと海外の地名が候補に出ないことがある）
+  const AS = SEARCH.lib.AutocompleteSuggestion;
+  const req = extra => AS.fetchAutocompleteSuggestions({ input: text, sessionToken: SEARCH.token, language: 'ja', ...extra })
+    .then(r => (r.suggestions || []).filter(s => s.placePrediction)).catch(e => { console.warn(e); return []; });
+  SEARCH.pending = Promise.all([req({}), req({ locationBias: { north: 85, south: -85, east: 180, west: -180 } })])
+    .then(([near, world]) => {
+      const seen = new Set(), items = [];
+      const add = s => { if (!s) return; const id = s.placePrediction.placeId; if (!seen.has(id)) { seen.add(id); items.push(s); } };
+      add(pickBestSuggestion(near, world, text)); // Enter で選ばれる候補を先頭に
+      near.forEach(add); world.forEach(add);
+      items.splice(7);
+      if (seq === SEARCH.seq) {
+        SEARCH.items = items; SEARCH.text = text; SEARCH.active = -1;
+        if (document.activeElement === $('#searchInput')) renderSugg();
+      }
+      return items;
+    })
+    .catch(err => { console.warn(err); if (seq === SEARCH.seq) { SEARCH.items = []; closeSugg(); } return []; });
+  return SEARCH.pending;
+}
+function renderSugg() {
+  const list = $('#searchSugg');
+  if (!SEARCH.items.length) { closeSugg(); return; }
+  list.innerHTML = SEARCH.items.map((s, i) => {
+    const p = s.placePrediction;
+    const main = p.mainText?.text || p.text?.text || '';
+    const sec = p.secondaryText?.text || '';
+    return `<li role="option" data-i="${i}" class="${i === SEARCH.active ? 'on' : ''}" aria-selected="${i === SEARCH.active}"><div class="main">${esc(main)}</div>${sec ? `<div class="sec">${esc(sec)}</div>` : ''}</li>`;
+  }).join('') + '<li class="attr">Google Maps</li>';
+  list.hidden = false;
+}
+function closeSugg() { $('#searchSugg').hidden = true; }
+async function searchEnter(raw) {
+  const text = raw.trim(); if (!text) return;
+  // 矢印キーで選んだ候補があればそれ、なければ一番上の候補
+  if (SEARCH.active >= 0 && SEARCH.items[SEARCH.active] && SEARCH.text === text) return selectSuggestion(SEARCH.items[SEARCH.active]);
+  let items = SEARCH.text === text ? SEARCH.items : await fetchSuggestions(text);
+  if (items.length) return selectSuggestion(items[0]); // 先頭＝Enter 用に選んだ候補
+  // 候補が出ない入力（長い住所など）はテキスト検索で探す
+  try {
+    toast('検索中…', 0);
+    const { places } = await SEARCH.lib.Place.searchByText({ textQuery: text, fields: ['displayName', 'formattedAddress', 'location', 'websiteURI', 'viewport'], maxResultCount: 1, language: 'ja' });
+    if (!places?.length) { toast(`「${text}」は見つかりませんでした`); return; }
+    $('#toast').classList.remove('show');
+    closeSugg(); $('#searchInput').blur();
+    showPlaceOnMap(places[0]);
+  } catch (err) { placesError(err); }
+}
+/* Enter で選ぶ候補（Google の並び順をなるべく尊重する）
+ *  ① 近くの候補の一番上が地名（国・都市・区など）ならそれ   例：「渋谷」→ 渋谷区、「香港」→ 香港
+ *  ② 世界の候補に、入力と同じ名前の地名があればそれ         例：「パリ」→ パリ市（近くの候補はお店ばかり）
+ *  ③ どちらもなければ近くの候補の一番上                     例：「スタバ」→ 近くのスターバックス */
+const normSearch = t => normText(t).replace(/\s+/g, '');
+const isPlaceName = s => (s.placePrediction.types || []).includes('political');
+function pickBestSuggestion(near, world, text) {
+  const q = normSearch(text);
+  const exact = s => isPlaceName(s) && normSearch(s.placePrediction.mainText?.text || '') === q;
+  if (near[0] && isPlaceName(near[0])) return near[0];
+  return world.find(exact) || near.find(exact) || near[0] || world[0] || null;
+}
+async function selectSuggestion(s) {
+  if (!s) return;
+  const p = s.placePrediction;
+  const input = $('#searchInput');
+  input.value = p.mainText?.text || p.text?.text || input.value;
+  SEARCH.text = ''; SEARCH.items = []; closeSugg(); input.blur();
+  try {
+    const place = p.toPlace();
+    await fetchAndShowPlace(place);
+  } catch (err) { placesError(err); }
+  finally { SEARCH.token = new SEARCH.lib.AutocompleteSessionToken(); } // 1回の検索が終わったらセッションを区切る
 }
 function placesError(err) { console.error(err); toast('場所の情報を取得できませんでした。Places API (New) が有効か確認してください', 5000); }
 async function fetchAndShowPlace(place) {
   await place.fetchFields({ fields: ['displayName', 'formattedAddress', 'location', 'websiteURI', 'viewport'] });
+  showPlaceOnMap(place);
+}
+function showPlaceOnMap(place) {
   if (!place.location) return;
+  // 住所で検索すると、名前が番地の一部（例：「２」）だけになることがあるので住所全体を使う
+  let name = place.displayName || '';
+  if (!name || /^[\d０-９\-−‐ー－丁目番地号の\s]+$/.test(name)) name = place.formattedAddress || name;
   if (place.viewport) map.fitBounds(place.viewport); else { map.panTo(place.location); map.setZoom(17); }
-  showCandidate({ name: place.displayName || '', address: place.formattedAddress || '', url: place.websiteURI || '',
+  showCandidate({ name, address: place.formattedAddress || '', url: place.websiteURI || '',
     lat: place.location.lat(), lng: place.location.lng() });
 }
 async function showPlaceCandidate({ placeId, latLng }) {
