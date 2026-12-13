@@ -45,7 +45,9 @@ button{cursor:pointer}
 /* ---------- 上部バー ---------- */
 #topbar{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));border-bottom:1px solid var(--line);flex-wrap:wrap;z-index:6;background:#fff}
 .brand{font-weight:700;white-space:nowrap;font-size:15px}
-#searchWrap{flex:1 1 240px;min-width:180px;max-width:420px}
+#searchRow{display:flex;gap:6px;align-items:center;flex:1 1 320px;min-width:220px;max-width:520px}
+#searchWrap{flex:1;min-width:0}
+#btnLocateTop{flex:none}
 #searchWrap gmp-place-autocomplete{width:100%}
 #searchFallback{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;color:var(--sub);font-size:13px}
 .group{display:flex;gap:4px;align-items:center}
@@ -181,7 +183,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 @media (max-width: 768px){
   #topbar{padding:calc(6px + env(safe-area-inset-top)) 8px 6px;gap:6px}
   .brand{display:none}
-  #searchWrap{flex:1 1 100%;max-width:none;order:-1}
+  #searchRow{flex:1 1 100%;max-width:none;order:-1}
   .tools{flex:1 1 auto;overflow-x:auto;scrollbar-width:none;min-width:0}
   .tools::-webkit-scrollbar{display:none}
   .sep{display:none}
@@ -203,7 +205,10 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 <body>
 <header id="topbar">
   <div class="brand">📍 エリアピン一覧</div>
-  <div id="searchWrap"><div id="searchFallback">場所を検索（読み込み中…）</div></div>
+  <div id="searchRow">
+    <div id="searchWrap"><div id="searchFallback">場所を検索（読み込み中…）</div></div>
+    <button class="btn" id="btnLocateTop" title="現在地に移動">◎ 現在地</button>
+  </div>
   <div class="group tools" role="toolbar" aria-label="エリア選択">
     <button class="btn active" data-mode="viewport" title="地図に表示中の範囲のピンを一覧表示">表示範囲</button>
     <button class="btn" data-mode="rect" title="ドラッグで四角を描く">▭ 矩形</button>
@@ -959,7 +964,7 @@ async function initPlacesSearch() {
     const { PlaceAutocompleteElement } = await google.maps.importLibrary('places');
     if (!PlaceAutocompleteElement) throw new Error('PlaceAutocompleteElement が利用できません');
     pac = new PlaceAutocompleteElement({});
-    pac.setAttribute('placeholder', '場所を検索してピンを追加');
+    pac.setAttribute('placeholder', '住所・場所の名前で移動');
     try { pac.locationBias = map.getBounds() || map.getCenter(); } catch {}
     wrap.innerHTML = ''; wrap.appendChild(pac);
     pac.addEventListener('gmp-select', async ev => { // 現行版
@@ -1331,7 +1336,11 @@ function locate({ pan = true } = {}) {
     navigator.geolocation.getCurrentPosition(pos => {
       S.myPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       if (meMarker) { meMarker.position = S.myPos; meMarker.map = map; }
-      if (pan && map) { map.panTo(S.myPos); if (map.getZoom() < 15) map.setZoom(15); }
+      if (pan && map) {
+        if (map.getZoom() < 15) map.setZoom(15);
+        map.panTo(S.myPos);
+        if (isMobile()) map.panBy(0, Math.round($('#panel').offsetHeight / 2)); // 下部シートに隠れないようにずらす
+      }
       toast('現在地を表示しました');
       scheduleRefresh();
       resolve(S.myPos);
@@ -1792,6 +1801,7 @@ function bindUI() {
   syncAdd();
   addBtn.onclick = () => { S.settings.addMode = !S.settings.addMode; saveSettings(); syncAdd(); toast(`地図クリックでのピン追加を${S.settings.addMode ? 'ON' : 'OFF'}にしました`); };
   $('#btnLocate').onclick = () => locate();
+  $('#btnLocateTop').onclick = () => locate();
 
   // ピン編集フォーム
   $('#pinForm').addEventListener('submit', submitPinForm);
