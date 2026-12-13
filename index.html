@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Google の API に URL 全体を送る。ブラウザ標準では「https://ドメイン/」だけを送るため、
+     APIキーのリファラー制限を「https://ドメイン/パス/*」にすると場所検索（Places API）が拒否される -->
+<meta name="referrer" content="no-referrer-when-downgrade">
 <title>エリアピン一覧マップ</title>
 <meta name="description" content="エリアを選ぶと、その中のピンを一覧表示する地図ツール">
 <meta name="theme-color" content="#1a73e8">
@@ -1096,7 +1099,10 @@ function showPlaceOnMap(place) {
   // 住所で検索すると、名前が番地の一部（例：「２」）だけになることがあるので住所全体を使う
   let name = place.displayName || '';
   if (!name || /^[\d０-９\-−‐ー－丁目番地号の\s]+$/.test(name)) name = place.formattedAddress || name;
-  if (place.viewport) map.fitBounds(place.viewport); else { map.panTo(place.location); map.setZoom(17); }
+  // スマホでは下部シートに隠れないよう、シートの高さぶん余白をとって表示する
+  const sheet = isMobile() ? $('#panel').offsetHeight : 0;
+  if (place.viewport) map.fitBounds(place.viewport, { top: 20, left: 20, right: 20, bottom: sheet + 20 });
+  else { map.setZoom(17); map.panTo(place.location); if (sheet) map.panBy(0, Math.round(sheet / 2)); }
   showCandidate({ name, address: place.formattedAddress || '', url: place.websiteURI || '',
     lat: place.location.lat(), lng: place.location.lng() });
 }

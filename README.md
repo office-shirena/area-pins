@@ -200,6 +200,7 @@ Google マップに保存したピンは API で直接読み取れないため�
 | 「APIキーの認証に失敗しました」「地図を読み込めませんでした」と出る | Maps JavaScript API が有効か、請求先アカウントの設定、リファラー制限に今のURLが入っているか、割り当て上限に達していないか |
 | 公開したのに古い画面のまま | 一度ページを再読み込みしてください。それでも直らない場合は `sw.js` の `CACHE` のバージョンを上げて公開し直します |
 | 地図は出るがピンが表示されない／Map ID のエラーが出る | `GOOGLE_MAP_ID`（`DEMO_MAP_ID` か、JavaScript 用に作った Map ID か） |
+| PC の localhost では検索できるのに、公開ページ（特にスマホ）で「Places API (New) が有効か確認してください」と出る | ブラウザは Places API に `https://ドメイン/` までしか送らないため、リファラー制限をパス付き（`https://ドメイン/パス/*`）にすると拒否されることがあります。`index.html` の `<meta name="referrer" content="no-referrer-when-downgrade">` を消していないか確認してください。キーの制限に `https://ドメイン/*` を追加しても直ります |
 | 検索欄に「場所検索を利用できません」と出る | **Places API (New)** が有効か、キーのAPI制限で許可されているか |
 | 住所が自動入力されない | Geocoding API が有効か |
 | 現在地が取れない | `http://localhost` か `https://` で開いているか、ブラウザの位置情報の許可 |
