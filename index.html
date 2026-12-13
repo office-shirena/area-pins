@@ -1,0 +1,1877 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>エリアピン一覧マップ</title>
+<meta name="description" content="エリアを選ぶと、その中のピンを一覧表示する地図ツール">
+<meta name="theme-color" content="#1a73e8">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="エリアピン">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script>
+  // ===================== 設定 =====================
+  // 配布者の Google Maps Platform API キー（README の手順で取得して貼り付けてください）
+  //  - 公開する URL でのみ使えるよう、必ず「HTTP リファラー制限」をかけてください。
+  //  - 利用者は画面右上の ⚙ から自分のキーに切り替えることもできます（その場合はこちらより優先）。
+  //  - 空 or 'YOUR_API_KEY' のままにすると、利用者に自分のキーの入力を求めます。
+  const GOOGLE_MAPS_API_KEY = 'AIzaSyAqLPxWpXUjKSnbmOeFmoCJacEuB0J6kgQ';
+  // 上のキーと同じプロジェクトで作った Map ID。動作確認だけなら 'DEMO_MAP_ID' のままで動きます。
+  const GOOGLE_MAP_ID = 'DEMO_MAP_ID';
+  // 初期表示位置（保存された表示位置がない場合）
+  const DEFAULT_CENTER = { lat: 35.681, lng: 139.767 };
+  const DEFAULT_ZOOM = 12;
+  // =================================================
+</script>
+<script src="https://unpkg.com/@googlemaps/markerclusterer@2/dist/index.min.js"></script>
+<style>
+:root{
+  --accent:#1a73e8; --accent-weak:#e8f0fe; --line:#e3e6ea; --text:#202124; --sub:#5f6368;
+  --panel-w:380px; --sheet-h:42vh; --radius:10px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{display:flex;flex-direction:column;height:100dvh;overflow:hidden;color:var(--text);font-size:14px;
+  font-family:system-ui,-apple-system,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic UI",Meiryo,sans-serif;background:#fff}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+[hidden]{display:none !important}
+
+/* ---------- 上部バー ---------- */
+#topbar{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));border-bottom:1px solid var(--line);flex-wrap:wrap;z-index:6;background:#fff}
+.brand{font-weight:700;white-space:nowrap;font-size:15px}
+#searchWrap{flex:1 1 240px;min-width:180px;max-width:420px}
+#searchWrap gmp-place-autocomplete{width:100%}
+#searchFallback{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;color:var(--sub);font-size:13px}
+.group{display:flex;gap:4px;align-items:center}
+.tools{flex-wrap:nowrap}
+.sep{width:1px;height:22px;background:var(--line);margin:0 4px}
+.btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 10px;white-space:nowrap;line-height:1.3}
+.btn:hover:not(:disabled){background:#f1f3f4}
+.btn.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:#1765cc}
+.btn.danger{color:#c5221f}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.sm{padding:3px 8px;font-size:12px}
+.lbl-sm{display:none}
+.menu{position:relative}
+.menu-pop{position:absolute;top:calc(100% + 4px);right:0;background:#fff;border:1px solid var(--line);border-radius:var(--radius);
+  box-shadow:0 8px 28px rgba(0,0,0,.16);min-width:250px;padding:6px;display:none;z-index:30;max-height:65vh;overflow:auto}
+.menu-pop.open{display:block}
+.menu-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border:0;background:none;border-radius:6px}
+.menu-item:hover{background:#f1f3f4}
+.menu-note{padding:6px 10px;color:var(--sub);font-size:12px}
+.menu-hr{height:1px;background:var(--line);margin:4px 0}
+.area-item{display:flex;align-items:center;gap:6px;padding:4px 4px 4px 10px;border-radius:6px}
+.area-item:hover{background:#f6f8fa}
+.area-item .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.area-item .ty{color:var(--sub);font-size:11px}
+
+/* ---------- レイアウト ---------- */
+main{flex:1;display:flex;min-height:0;position:relative}
+#panel{width:var(--panel-w);flex:none;display:flex;flex-direction:column;border-right:1px solid var(--line);background:#fff;min-height:0;z-index:4}
+#mapWrap{flex:1;position:relative;min-width:0}
+#map{position:absolute;inset:0;background:#e5e3df}
+
+/* ---------- パネル ---------- */
+#sheetHandle{display:none;justify-content:center;padding:8px 0 4px;cursor:grab;touch-action:none}
+#sheetHandle span{width:40px;height:5px;border-radius:3px;background:#c8ccd0}
+.panel-head{padding:10px 14px 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#areaLabel{font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#countLabel{color:var(--accent);font-weight:700;white-space:nowrap}
+.filters{padding:4px 14px 10px;display:flex;flex-direction:column;gap:6px;border-bottom:1px solid var(--line)}
+.filters input[type=search],.filters select{border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:#fff;min-width:0}
+.frow{display:flex;gap:6px}
+.frow > *{flex:1}
+.swatches{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.sw{width:22px;height:22px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #c8ccd0;cursor:pointer;padding:0}
+.sw.on{box-shadow:0 0 0 2px var(--text)}
+.sw-all{font-size:12px;border:1px solid var(--line);border-radius:12px;padding:2px 8px;background:#fff}
+.sw-all.on{background:var(--text);color:#fff;border-color:var(--text)}
+#list{list-style:none;margin:0;padding:0 0 env(safe-area-inset-bottom);overflow-y:auto;flex:1;min-height:0;overscroll-behavior:contain}
+.row{display:flex;gap:10px;padding:10px 14px;border-bottom:1px solid #f0f1f3;cursor:pointer;position:relative}
+.row:hover,.row.hover{background:#f6f8fa}
+.row.sel{background:var(--accent-weak);box-shadow:inset 3px 0 0 var(--accent)}
+.row .dot{width:12px;height:12px;border-radius:50%;flex:none;margin-top:4px;box-shadow:0 0 0 1px rgba(0,0,0,.15)}
+.row .body{flex:1;min-width:0}
+.row .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .memo{color:var(--sub);font-size:12.5px;line-height:1.45;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:2px}
+.row .tags{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+.tag{font-size:11px;background:#f1f3f4;border-radius:10px;padding:1px 8px;color:#3c4043;border:0;cursor:pointer}
+.tag:hover{background:#e2e5e8}
+.row .meta{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
+.row .dist{font-size:12px;color:var(--sub);white-space:nowrap}
+.acts{display:flex;gap:2px}
+.ic{width:28px;height:28px;border-radius:6px;border:0;background:none;display:inline-flex;align-items:center;justify-content:center;color:var(--sub);text-decoration:none;font-size:15px}
+.ic:hover{background:#e8eaed;color:var(--text)}
+.more{padding:14px;text-align:center;color:var(--sub);font-size:12px}
+.empty{padding:28px 18px;text-align:center;color:var(--sub);line-height:1.7}
+.empty .btn{margin-top:10px}
+
+/* ---------- 地図上の UI ---------- */
+.map-fabs{position:absolute;right:12px;bottom:24px;display:flex;flex-direction:column;gap:8px;z-index:3}
+.fab{width:44px;height:44px;border-radius:50%;border:0;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25);font-size:20px;display:flex;align-items:center;justify-content:center;color:var(--sub)}
+.fab.on{background:var(--accent);color:#fff}
+#drawHint{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:rgba(32,33,36,.92);color:#fff;border-radius:22px;padding:6px 8px 6px 16px;display:flex;align-items:center;gap:8px;z-index:4;box-shadow:0 2px 10px rgba(0,0,0,.3);max-width:calc(100% - 24px)}
+#drawHint .btn{background:transparent;color:#fff;border-color:rgba(255,255,255,.4);padding:4px 10px}
+#drawHint .btn.primary{background:var(--accent);border-color:var(--accent)}
+#drawHintText{font-size:13px}
+#drawOverlay{position:absolute;inset:0;z-index:2;cursor:crosshair;touch-action:none}
+#radiusBox{position:absolute;top:12px;left:12px;background:#fff;border-radius:var(--radius);box-shadow:0 2px 10px rgba(0,0,0,.2);padding:8px 10px;display:flex;align-items:center;gap:6px;z-index:3}
+#radiusBox input{width:90px;border:1px solid var(--line);border-radius:6px;padding:4px 6px}
+#radiusBox select{border:1px solid var(--line);border-radius:6px;padding:4px}
+#toast{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);background:#323232;color:#fff;padding:10px 16px;border-radius:8px;z-index:10;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90%;text-align:center}
+#toast.show{opacity:1}
+#setup{position:absolute;inset:0;background:#f8f9fa;z-index:8;overflow:auto;padding:32px}
+#setup .card{max-width:620px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:14px;padding:24px 28px;line-height:1.8}
+#setup code{background:#f1f3f4;padding:1px 6px;border-radius:4px}
+
+/* マーカー */
+.pm{width:26px;height:34px;transition:transform .12s;transform-origin:50% 100%;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.35))}
+.pm svg{display:block}
+.pm.hl{transform:scale(1.4)}
+.pm.dim{opacity:.3}
+.ring{width:46px;height:46px;border-radius:50%;border:3px solid var(--accent);background:rgba(26,115,232,.15);transform:translateY(50%);animation:pulse 1.2s ease-out infinite;pointer-events:none}
+@keyframes pulse{0%{transform:translateY(50%) scale(.6);opacity:1}100%{transform:translateY(50%) scale(1.3);opacity:.15}}
+.me-dot{width:18px;height:18px;border-radius:50%;background:#4285f4;border:3px solid #fff;box-shadow:0 0 0 6px rgba(66,133,244,.25);transform:translateY(50%)}
+.cand{width:28px;height:36px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}
+
+/* 吹き出し */
+.iw{max-width:280px;font-size:13px;line-height:1.55}
+.iw-title{font-weight:700;font-size:15px;margin-bottom:2px}
+.iw-addr{color:var(--sub);font-size:12px}
+.iw-memo{white-space:pre-wrap;margin:6px 0;max-height:160px;overflow:auto}
+.iw-tags{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
+.iw-url{word-break:break-all;font-size:12px}
+.iw-acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.iw-acts a.btn{text-decoration:none;color:var(--accent)}
+
+/* ダイアログ */
+dialog{border:0;border-radius:14px;padding:0;box-shadow:0 12px 40px rgba(0,0,0,.3);width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+.dlg{display:flex;flex-direction:column;max-height:calc(100dvh - 24px)}
+.dlg-head{padding:16px 20px 8px;font-weight:700;font-size:16px}
+.dlg-body{padding:4px 20px 8px;overflow:auto;line-height:1.7}
+.dlg-foot{padding:12px 20px 16px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+.field > span{font-size:12px;color:var(--sub);font-weight:600}
+.field input,.field textarea{border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%;background:#fff}
+.field textarea{min-height:84px;resize:vertical}
+.field input:focus,.field textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+.req{color:#c5221f}
+.inline{display:flex;gap:6px;align-items:center}
+.inline > input{flex:1}
+.tag-suggest{display:flex;gap:4px;flex-wrap:wrap;margin-top:2px}
+.colors{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.colors input[type=color]{width:34px;height:28px;border:1px solid var(--line);border-radius:6px;padding:0;background:#fff}
+.settings-status{background:#f1f3f4;border-radius:8px;padding:8px 12px;font-size:13px;margin-bottom:12px}
+.settings-status b{color:var(--accent)}
+.hint{font-size:12px;color:var(--sub);line-height:1.6;margin:-4px 0 10px}
+.hr{height:1px;background:var(--line);margin:14px 0}
+#setup .field input{font-family:ui-monospace,Consolas,monospace}
+.dup-list{background:#f8f9fa;border-radius:8px;padding:8px 12px;font-size:12.5px;max-height:160px;overflow:auto;margin:6px 0}
+
+/* ---------- スマホ ---------- */
+@media (max-width: 768px){
+  #topbar{padding:calc(6px + env(safe-area-inset-top)) 8px 6px;gap:6px}
+  .brand{display:none}
+  #searchWrap{flex:1 1 100%;max-width:none;order:-1}
+  .tools{flex:1 1 auto;overflow-x:auto;scrollbar-width:none;min-width:0}
+  .tools::-webkit-scrollbar{display:none}
+  .sep{display:none}
+  .lbl-lg{display:none}.lbl-sm{display:inline}
+  .btn{padding:6px 9px}
+  main{display:block}
+  #mapWrap{position:absolute;inset:0}
+  #panel{position:absolute;left:0;right:0;bottom:0;width:auto;height:var(--sheet-h);border-right:0;border-radius:16px 16px 0 0;
+    box-shadow:0 -4px 20px rgba(0,0,0,.18);transition:height .22s ease}
+  #panel.dragging{transition:none}
+  #sheetHandle{display:flex}
+  .panel-head{padding-top:2px}
+  .map-fabs{bottom:calc(var(--sheet-h) + 12px)}
+  #toast{bottom:calc(var(--sheet-h) + 16px)}
+  .acts .ic{width:32px;height:32px}
+}
+</style>
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">📍 エリアピン一覧</div>
+  <div id="searchWrap"><div id="searchFallback">場所を検索（読み込み中…）</div></div>
+  <div class="group tools" role="toolbar" aria-label="エリア選択">
+    <button class="btn active" data-mode="viewport" title="地図に表示中の範囲のピンを一覧表示">表示範囲</button>
+    <button class="btn" data-mode="rect" title="ドラッグで四角を描く">▭ 矩形</button>
+    <button class="btn" data-mode="circle" title="中心からドラッグで円を描く">◯ 円</button>
+    <button class="btn" data-mode="polygon" title="クリックで頂点を置いて多角形を描く">⬠ 多角形</button>
+    <button class="btn" id="btnClearArea" disabled title="選択エリアを解除">解除</button>
+    <div class="menu">
+      <button class="btn" id="btnAreas"><span class="lbl-lg">保存エリア</span><span class="lbl-sm">保存</span> ▾</button>
+      <div class="menu-pop" id="areasMenu"></div>
+    </div>
+  </div>
+  <div class="sep"></div>
+  <div class="group">
+    <button class="btn" id="btnImport" title="KML / KMZ / GeoJSON / CSV / JSON を読み込む"><span class="lbl-lg">インポート</span><span class="lbl-sm">読込</span></button>
+    <div class="menu">
+      <button class="btn" id="btnExport"><span class="lbl-lg">エクスポート</span><span class="lbl-sm">書出</span> ▾</button>
+      <div class="menu-pop" id="exportMenu">
+        <button class="menu-item" data-export="csv-all">CSV（すべてのピン）</button>
+        <button class="menu-item" data-export="csv-list">CSV（一覧に表示中のピン）</button>
+        <div class="menu-hr"></div>
+        <button class="menu-item" data-export="json">JSON バックアップ（全データ）</button>
+      </div>
+    </div>
+    <button class="btn" id="btnSettings" title="設定（APIキー・アプリとして追加）">⚙</button>
+    <input type="file" id="fileInput" accept=".kml,.kmz,.json,.geojson,.csv,.txt" hidden>
+  </div>
+</header>
+
+<main>
+  <aside id="panel" aria-label="ピン一覧">
+    <div id="sheetHandle" title="ドラッグで高さを変更"><span></span></div>
+    <div class="panel-head">
+      <div id="areaLabel">表示中の範囲</div>
+      <div id="countLabel">0件のピン</div>
+      <button class="btn sm" id="btnSaveArea" title="このエリアに名前を付けて保存">エリアを保存</button>
+    </div>
+    <div class="filters">
+      <input type="search" id="fKeyword" placeholder="キーワード（名前・メモ・住所）" autocomplete="off">
+      <div class="frow">
+        <select id="fTag" aria-label="タグで絞り込み"><option value="">すべてのタグ</option></select>
+        <select id="fSort" aria-label="並び替え">
+          <option value="distance">距離順</option>
+          <option value="name">名前順</option>
+          <option value="date">登録日順（新しい順）</option>
+          <option value="category">カテゴリ順</option>
+        </select>
+      </div>
+      <div class="frow">
+        <select id="fDistBase" aria-label="距離の基準">
+          <option value="area">距離：エリアの中心から</option>
+          <option value="me">距離：現在地から</option>
+        </select>
+      </div>
+      <div class="swatches" id="fColors"></div>
+    </div>
+    <ul id="list"></ul>
+  </aside>
+
+  <section id="mapWrap">
+    <div id="map"></div>
+    <div id="drawOverlay" hidden></div>
+    <div id="drawHint" hidden>
+      <span id="drawHintText"></span>
+      <button class="btn" id="drawUndo" hidden>1つ戻す</button>
+      <button class="btn primary" id="drawFinish" hidden>完了</button>
+      <button class="btn" id="drawCancel">取消</button>
+    </div>
+    <div id="radiusBox" hidden>
+      <span>半径</span>
+      <input type="number" id="radiusVal" min="1" step="any" inputmode="decimal">
+      <select id="radiusUnit"><option value="m">m</option><option value="km">km</option></select>
+    </div>
+    <div class="map-fabs">
+      <button class="fab on" id="btnAddMode" title="地図クリックでピン追加：ON">＋</button>
+      <button class="fab" id="btnLocate" title="現在地">◎</button>
+    </div>
+    <div id="toast" role="status"></div>
+    <div id="setup" hidden></div>
+  </section>
+</main>
+
+<!-- ピン編集ダイアログ -->
+<dialog id="pinDialog">
+  <form class="dlg" id="pinForm" method="dialog" novalidate>
+    <div class="dlg-head" id="pinDlgTitle">ピンを追加</div>
+    <div class="dlg-body">
+      <label class="field"><span>名前 <b class="req">*</b></span><input name="pinName" required maxlength="200"></label>
+      <label class="field"><span>メモ</span><textarea name="memo" rows="4"></textarea></label>
+      <label class="field"><span>カテゴリ／タグ（カンマ区切りで複数）</span>
+        <input name="tags" placeholder="例：カフェ, 行きたい" autocomplete="off">
+        <div class="tag-suggest" id="tagSuggest"></div>
+      </label>
+      <div class="field"><span>色</span><div class="colors" id="colorPicker"></div></div>
+      <label class="field"><span>URL</span><input name="url" type="url" placeholder="https://"></label>
+      <div class="field"><span>住所</span>
+        <div class="inline"><input name="address" id="addrInput"><button type="button" class="btn sm" id="btnGeocode">住所を取得</button></div>
+      </div>
+      <div class="frow">
+        <label class="field"><span>緯度</span><input name="lat" type="number" step="any" required></label>
+        <label class="field"><span>経度</span><input name="lng" type="number" step="any" required></label>
+        <label class="field"><span>登録日</span><input name="date" type="date"></label>
+      </div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="btn danger" id="pinDelete" style="margin-right:auto">削除</button>
+      <button type="button" class="btn" id="pinCancel">キャンセル</button>
+      <button type="submit" class="btn primary">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 設定ダイアログ -->
+<dialog id="settingsDialog">
+  <form class="dlg" id="settingsForm" method="dialog">
+    <div class="dlg-head">設定</div>
+    <div class="dlg-body">
+      <div class="settings-status" id="keyStatus"></div>
+      <label class="field"><span>自分の API キー（任意）</span>
+        <input name="apiKey" autocomplete="off" spellcheck="false" placeholder="空欄なら配布者のキーを使います"></label>
+      <label class="field"><span>自分の Map ID（任意）</span>
+        <input name="mapId" autocomplete="off" spellcheck="false" placeholder="空欄なら DEMO_MAP_ID"></label>
+      <p class="hint">たくさん使う場合や、配布者のキーが使えない場合に設定します。キーはこのブラウザの中だけに保存され、外部には送信されません（Google への地図読み込みを除く）。
+        自分のキーには、このページの URL（<code id="originHint"></code>）を HTTP リファラー制限に登録してください。</p>
+      <div class="hr"></div>
+      <div class="field"><span>アプリとして使う</span>
+        <div id="installArea"></div>
+      </div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="btn danger" id="settingsReset" style="margin-right:auto">自分のキーを削除</button>
+      <button type="button" class="btn" id="settingsCancel">閉じる</button>
+      <button type="submit" class="btn primary">保存して再読み込み</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 汎用ダイアログ -->
+<dialog id="msgDialog">
+  <form class="dlg" method="dialog">
+    <div class="dlg-head" id="msgTitle"></div>
+    <div class="dlg-body" id="msgBody"></div>
+    <div class="dlg-foot" id="msgFoot"></div>
+  </form>
+</dialog>
+
+<script>
+'use strict';
+/* =====================================================================
+ * エリアピン一覧マップ
+ *  - 地図: Google Maps JavaScript API（Advanced Markers / Places (New) / Geocoding）
+ *  - エリア描画: 自前実装（Drawing Library は使わない）
+ *  - 保存: localStorage
+ * ===================================================================== */
+
+const LS_KEYS = { pins: 'areapins.pins.v1', areas: 'areapins.areas.v1', settings: 'areapins.settings.v1', config: 'areapins.config.v1' };
+const COLORS = ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#00acc1', '#1e88e5', '#8e24aa', '#6d4c41', '#546e7a'];
+const DEFAULT_COLOR = '#e53935';
+const ACCENT = '#1a73e8';
+const LIST_CHUNK = 150;          // 一覧は150件ずつ描画（スクロールで追加）
+const DUP_DISTANCE_M = 15;       // 重複とみなす距離
+const coll = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+/* ---------- 状態 ---------- */
+const S = {
+  pins: [], pinById: new Map(),
+  areas: [],
+  settings: {},
+  area: null,            // 選択中の図形エリア（null = 表示中の範囲モード）
+  shape: null,           // 地図上の図形
+  rows: [],              // 一覧に表示中の {pin, dist}
+  renderLimit: LIST_CHUNK,
+  selectedId: null, hoverId: null,
+  filter: { keyword: '', tag: '', color: '' },
+  myPos: null,
+  draw: null,            // 描画中の状態
+};
+let map, infoWindow, geocoder, projOverlay, clusterer, ringMarker, meMarker, candMarker, AdvancedMarker;
+const markers = new Map(); // id -> {marker, el, dim}
+const hayCache = new WeakMap(); // ピン -> 検索用テキスト
+
+/* =====================================================================
+ * ユーティリティ
+ * ===================================================================== */
+function uid() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function normText(s) { return String(s ?? '').normalize('NFKC').toLowerCase(); }
+function isUrl(s) { return /^https?:\/\/\S+$/i.test(String(s || '').trim()); }
+function validColor(c) { return /^#[0-9a-f]{6}$/i.test(c || '') ? c.toLowerCase() : null; }
+function splitTags(s) {
+  if (Array.isArray(s)) return [...new Set(s.map(t => String(t).trim()).filter(Boolean))];
+  return [...new Set(String(s || '').split(/[,，、;；|｜]/).map(t => t.trim()).filter(Boolean))];
+}
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+function haversine(a, b) {
+  const R = 6371008.8, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+}
+function fmtDist(m) {
+  if (m == null || !isFinite(m)) return '';
+  if (m < 1000) return `${Math.round(m)}m`;
+  if (m < 10000) return `${(m / 1000).toFixed(1)}km`;
+  return `${Math.round(m / 1000)}km`;
+}
+function gmapsDirUrl(p) { return `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`; }
+function isMobile() { return matchMedia('(max-width: 768px)').matches; }
+let toastTimer;
+function toast(msg, ms = 2600) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); if (ms) toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+function download(filename, text, mime) {
+  const blob = new Blob([text], { type: mime });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* 汎用ダイアログ: buttons = [{label, value, primary, danger}] → 押されたボタンの value（閉じたら null） */
+function ask({ title, html = '', buttons = [{ label: 'OK', value: true, primary: true }], input = null }) {
+  return new Promise(resolve => {
+    const dlg = $('#msgDialog');
+    $('#msgTitle').textContent = title || '';
+    $('#msgBody').innerHTML = html + (input ? `<label class="field" style="margin-top:8px"><span>${esc(input.label || '')}</span><input id="msgInput" value="${esc(input.value || '')}" placeholder="${esc(input.placeholder || '')}"></label>` : '');
+    const foot = $('#msgFoot'); foot.innerHTML = '';
+    let result = null;
+    buttons.forEach((b, i) => {
+      const btn = document.createElement('button');
+      btn.type = (b.primary && input) ? 'submit' : 'button';
+      btn.className = 'btn' + (b.primary ? ' primary' : '') + (b.danger ? ' danger' : '');
+      btn.textContent = b.label;
+      btn.onclick = (e) => {
+        e.preventDefault();
+        if (input && b.value !== null && b.value !== false) {
+          const v = $('#msgInput').value.trim();
+          if (!v) { $('#msgInput').focus(); return; }
+          result = { value: b.value, input: v };
+        } else result = b.value;
+        dlg.close();
+      };
+      foot.appendChild(btn);
+    });
+    dlg.onclose = () => resolve(result);
+    dlg.showModal();
+    if (input) setTimeout(() => { const el = $('#msgInput'); el.focus(); el.select(); }, 30);
+  });
+}
+const confirmDlg = (title, html, okLabel = 'OK', danger = false) =>
+  ask({ title, html, buttons: [{ label: 'キャンセル', value: false }, { label: okLabel, value: true, primary: !danger, danger }] });
+
+/* =====================================================================
+ * 保存（localStorage）
+ * ===================================================================== */
+function loadAll() {
+  try { S.pins = (JSON.parse(localStorage.getItem(LS_KEYS.pins)) || []).map(normPin).filter(Boolean); } catch { S.pins = []; }
+  try { S.areas = JSON.parse(localStorage.getItem(LS_KEYS.areas)) || []; } catch { S.areas = []; }
+  try { S.settings = JSON.parse(localStorage.getItem(LS_KEYS.settings)) || {}; } catch { S.settings = {}; }
+  S.pinById = new Map(S.pins.map(p => [p.id, p]));
+}
+function saveKey(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); }
+  catch (e) { toast('保存に失敗しました（ブラウザの保存容量が不足している可能性があります）', 5000); console.error(e); }
+}
+const savePins = () => saveKey(LS_KEYS.pins, S.pins);
+const saveAreas = () => saveKey(LS_KEYS.areas, S.areas);
+const saveSettings = debounce(() => saveKey(LS_KEYS.settings, S.settings), 300);
+
+function normPin(o) {
+  if (!o) return null;
+  const lat = Number(o.lat), lng = Number(o.lng);
+  if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  const now = new Date().toISOString();
+  let date = String(o.date || o.createdAt || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = today();
+  return {
+    id: String(o.id || uid()),
+    name: String(o.name ?? '').trim() || '（名称未設定）',
+    memo: String(o.memo ?? ''),
+    tags: splitTags(o.tags),
+    color: validColor(o.color) || DEFAULT_COLOR,
+    url: String(o.url ?? '').trim(),
+    address: String(o.address ?? '').trim(),
+    lat, lng, date,
+    createdAt: o.createdAt || now,
+    updatedAt: o.updatedAt || now,
+  };
+}
+
+/* =====================================================================
+ * 地図の初期化
+ * ===================================================================== */
+function loadMapsApi(apiKey) {
+  /* Google 公式の Dynamic Library Import ローダー */
+  (g=>{var h,a,k,p="The Google Maps JavaScript API",c="google",l="importLibrary",q="__ib__",m=document,b=window;b=b[c]||(b[c]={});var d=b.maps||(b.maps={}),r=new Set,e=new URLSearchParams,u=()=>h||(h=new Promise(async(f,n)=>{await (a=m.createElement("script"));e.set("libraries",[...r]+"");for(k in g)e.set(k.replace(/[A-Z]/g,t=>"_"+t[0].toLowerCase()),g[k]);e.set("callback",c+".maps."+q);a.src=`https://maps.${c}apis.com/maps/api/js?`+e;d[q]=f;a.onerror=()=>h=n(Error(p+" could not load."));a.nonce=m.querySelector("script[nonce]")?.nonce||"";m.head.append(a)}));d[l]?console.warn(p+" only loads once. Ignoring:",g):d[l]=(f,...n)=>r.add(f)&&u().then(()=>d[l](f,...n))})({
+    key: apiKey, v: 'weekly', language: 'ja', region: 'JP',
+  });
+}
+
+/* ---------- APIキーの設定 ----------
+ * 優先順位：利用者が ⚙ で入れたキー（localStorage）＞ 配布者のキー（ファイル先頭の定数）
+ * Map ID はプロジェクトごとなので、利用者のキーには利用者の Map ID（なければ DEMO_MAP_ID）を組み合わせる */
+function loadUserConfig() { try { return JSON.parse(localStorage.getItem(LS_KEYS.config)) || {}; } catch { return {}; } }
+function getKeyConfig() {
+  const u = loadUserConfig();
+  const builtin = (GOOGLE_MAPS_API_KEY && GOOGLE_MAPS_API_KEY !== 'YOUR_API_KEY') ? GOOGLE_MAPS_API_KEY : '';
+  if (u.apiKey) return { apiKey: u.apiKey, mapId: u.mapId || 'DEMO_MAP_ID', source: 'user', hasBuiltin: !!builtin };
+  if (builtin) return { apiKey: builtin, mapId: GOOGLE_MAP_ID || 'DEMO_MAP_ID', source: 'builtin', hasBuiltin: true };
+  return { apiKey: '', mapId: 'DEMO_MAP_ID', source: 'none', hasBuiltin: false };
+}
+function saveUserConfig(apiKey, mapId) {
+  apiKey = (apiKey || '').trim(); mapId = (mapId || '').trim();
+  if (apiKey) localStorage.setItem(LS_KEYS.config, JSON.stringify({ apiKey, mapId }));
+  else localStorage.removeItem(LS_KEYS.config);
+}
+const maskKey = k => k ? (k.length > 10 ? `${k.slice(0, 6)}…${k.slice(-4)}` : '••••') : '';
+
+function showSetup(reason, { authFailed = false } = {}) {
+  const cfg = getKeyConfig();
+  const el = $('#setup');
+  el.hidden = false;
+  const backToBuiltin = authFailed && cfg.source === 'user' && cfg.hasBuiltin
+    ? `<button type="button" class="btn" id="setupUseBuiltin">配布者のキーに戻す</button>` : '';
+  el.innerHTML = `<div class="card">
+    <h2 style="margin-top:0">🗝️ ${esc(reason)}</h2>
+    ${authFailed && cfg.source === 'builtin' ? '<p>配布者のキーが使えない状態です（上限に達した、制限の設定が違う など）。自分のキーを入力すると使い続けられます。</p>' : ''}
+    <form id="setupForm">
+      <label class="field"><span>Google Maps Platform の API キー</span><input name="apiKey" required autocomplete="off" spellcheck="false" value="${esc(cfg.source === 'user' ? cfg.apiKey : '')}" placeholder="AIza..."></label>
+      <label class="field"><span>Map ID（任意・空欄なら DEMO_MAP_ID）</span><input name="mapId" autocomplete="off" spellcheck="false" value="${esc(cfg.source === 'user' && cfg.mapId !== 'DEMO_MAP_ID' ? cfg.mapId : '')}"></label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="submit">保存して開始</button>${backToBuiltin}</div>
+    </form>
+    <div class="hr"></div>
+    <b>APIキーの取り方</b>
+    <ol>
+      <li><a href="https://console.cloud.google.com/google/maps-apis/" target="_blank" rel="noopener">Google Cloud コンソール</a>でプロジェクトを作り、請求先アカウント（課金）を設定します。</li>
+      <li><b>Maps JavaScript API</b>・<b>Places API (New)</b>・<b>Geocoding API</b> を有効にします。</li>
+      <li>「認証情報」で API キーを作り、HTTP リファラー制限に <code>${esc(location.origin)}/*</code> を登録します。</li>
+      <li>キーを上の欄に貼り付けて「保存して開始」を押します。キーはこのブラウザの中だけに保存されます。</li>
+    </ol>
+    <p style="color:var(--sub);font-size:13px">配布する人は、<code>index.html</code> 先頭の <code>GOOGLE_MAPS_API_KEY</code> にキーを入れておくと、利用者はこの画面を見ずに使えます（README 参照）。</p></div>`;
+  $('#setupForm').onsubmit = e => {
+    e.preventDefault();
+    const f = e.target; const k = f.apiKey.value.trim(); if (!k) return;
+    saveUserConfig(k, f.mapId.value); location.reload();
+  };
+  $('#setupUseBuiltin')?.addEventListener('click', () => { saveUserConfig(''); location.reload(); });
+}
+
+async function initMap() {
+  const cfg = getKeyConfig();
+  if (!cfg.apiKey) { showSetup('APIキーを設定してください'); return; }
+  window.gm_authFailure = () => showSetup(cfg.source === 'user'
+    ? 'APIキーの認証に失敗しました（キー・有効なAPI・リファラー制限・課金設定を確認してください）'
+    : '地図を読み込めませんでした', { authFailed: true });
+  loadMapsApi(cfg.apiKey);
+  try {
+    await google.maps.importLibrary('maps');
+    ({ AdvancedMarkerElement: AdvancedMarker } = await google.maps.importLibrary('marker'));
+  } catch (e) {
+    console.error(e); showSetup('Google Maps を読み込めませんでした'); return;
+  }
+
+  const view = S.settings.view || {};
+  map = new google.maps.Map($('#map'), {
+    center: view.center || DEFAULT_CENTER,
+    zoom: view.zoom || DEFAULT_ZOOM,
+    mapId: cfg.mapId,
+    gestureHandling: 'greedy',
+    mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
+    clickableIcons: true,
+  });
+  infoWindow = new google.maps.InfoWindow({ maxWidth: 320 });
+  infoWindow.addListener('closeclick', () => { if (!S.hoverId) hideRing(); });
+
+  // 画面座標 ⇔ 緯度経度 の変換用
+  projOverlay = new google.maps.OverlayView();
+  projOverlay.onAdd = () => {}; projOverlay.draw = () => {}; projOverlay.onRemove = () => {};
+  projOverlay.setMap(map);
+
+  // ジオコーダー（住所の自動入力）
+  try { const { Geocoder } = await google.maps.importLibrary('geocoding'); geocoder = new Geocoder(); }
+  catch { geocoder = google.maps.Geocoder ? new google.maps.Geocoder() : null; }
+
+  // クラスタリング
+  if (window.markerClusterer && markerClusterer.MarkerClusterer) {
+    clusterer = new markerClusterer.MarkerClusterer({ map, markers: [] });
+  } else {
+    console.warn('markerclusterer を読み込めなかったため、クラスタリングなしで表示します');
+  }
+
+  // 強調表示用リング・現在地
+  const ring = document.createElement('div'); ring.className = 'ring';
+  ringMarker = new AdvancedMarker({ content: ring, zIndex: 100000 });
+  const me = document.createElement('div'); me.className = 'me-dot';
+  meMarker = new AdvancedMarker({ content: me, zIndex: 90000, title: '現在地' });
+
+  buildAllMarkers();
+
+  map.addListener('idle', () => {
+    const c = map.getCenter();
+    S.settings.view = { center: { lat: c.lat(), lng: c.lng() }, zoom: map.getZoom() };
+    saveSettings();
+    if (!S.area) scheduleRefresh(); // 表示中の範囲モードのときだけ一覧を更新
+    if (pac) { try { pac.locationBias = map.getBounds(); } catch {} }
+  });
+  map.addListener('click', onMapClick);
+  map.addListener('dblclick', e => { if (S.draw?.type === 'polygon') { e.stop?.(); finishPolygon(); } });
+  map.addListener('mousemove', e => { if (S.draw?.type === 'polygon') updatePolygonPreview(e.latLng); });
+
+  // 前回のエリアを復元
+  if (S.settings.area) setArea(S.settings.area, { fit: false, persist: false });
+
+  initPlacesSearch();
+  scheduleRefresh();
+}
+
+/* =====================================================================
+ * マーカー
+ * ===================================================================== */
+const PIN_SVG = `<svg width="26" height="34" viewBox="0 0 26 34" aria-hidden="true"><path d="M13 33C13 33 1.5 19.8 1.5 12.6A11.5 11.5 0 0 1 24.5 12.6C24.5 19.8 13 33 13 33Z" style="fill:var(--c)" stroke="#fff" stroke-width="2"/><circle cx="13" cy="12.6" r="4.3" fill="#fff"/></svg>`;
+
+function createMarker(pin) {
+  const el = document.createElement('div');
+  el.className = 'pm';
+  el.style.setProperty('--c', pin.color);
+  el.innerHTML = PIN_SVG;
+  const marker = new AdvancedMarker({ position: { lat: pin.lat, lng: pin.lng }, content: el, title: pin.name, gmpClickable: true });
+  let last = 0;
+  const onClick = () => { const n = Date.now(); if (n - last < 400) return; last = n; selectPin(pin.id, { fromMap: true }); };
+  marker.addEventListener?.('gmp-click', onClick);
+  marker.addListener('click', onClick);
+  const rec = { marker, el, dim: false };
+  markers.set(pin.id, rec);
+  return rec;
+}
+function buildAllMarkers() {
+  if (!map) return;
+  for (const { marker } of markers.values()) marker.map = null;
+  clusterer?.clearMarkers(true);
+  markers.clear();
+  const list = S.pins.map(p => createMarker(p).marker);
+  if (clusterer) clusterer.addMarkers(list);
+  else list.forEach(m => m.map = map);
+}
+function addPinMarker(pin) {
+  if (!map) return;
+  const { marker } = createMarker(pin);
+  if (clusterer) clusterer.addMarker(marker); else marker.map = map;
+}
+function updatePinMarker(pin) {
+  const rec = markers.get(pin.id); if (!rec) return addPinMarker(pin);
+  rec.el.style.setProperty('--c', pin.color);
+  rec.marker.title = pin.name;
+  const pos = rec.marker.position;
+  const lat = typeof pos?.lat === 'function' ? pos.lat() : pos?.lat;
+  const lng = typeof pos?.lng === 'function' ? pos.lng() : pos?.lng;
+  if (lat !== pin.lat || lng !== pin.lng) {
+    if (clusterer) { clusterer.removeMarker(rec.marker, true); rec.marker.position = { lat: pin.lat, lng: pin.lng }; clusterer.addMarker(rec.marker); }
+    else rec.marker.position = { lat: pin.lat, lng: pin.lng };
+  }
+}
+function removePinMarker(id) {
+  const rec = markers.get(id); if (!rec) return;
+  if (clusterer) clusterer.removeMarker(rec.marker); else rec.marker.map = null;
+  rec.marker.map = null;
+  markers.delete(id);
+}
+function showRing(pin) {
+  if (!ringMarker || !pin) return;
+  ringMarker.position = { lat: pin.lat, lng: pin.lng };
+  ringMarker.map = map;
+}
+function hideRing() { if (ringMarker) ringMarker.map = null; }
+function setMarkerHighlight(id, on) {
+  const rec = markers.get(id); if (!rec) return;
+  rec.el.classList.toggle('hl', on);
+  rec.marker.zIndex = on ? 50000 : null;
+}
+
+/* =====================================================================
+ * エリア（判定・中心）
+ * ===================================================================== */
+function viewportArea() {
+  const b = map?.getBounds(); if (!b) return null;
+  const j = b.toJSON();
+  return { type: 'viewport', north: j.north, south: j.south, east: j.east, west: j.west };
+}
+function currentFilterArea() { return S.area || viewportArea(); }
+
+function makeContains(area) {
+  if (!area) return () => true;
+  if (area.type === 'rect' || area.type === 'viewport') {
+    const { north, south, east, west } = area; const wrap = west > east;
+    return p => p.lat <= north && p.lat >= south && (wrap ? (p.lng >= west || p.lng <= east) : (p.lng >= west && p.lng <= east));
+  }
+  if (area.type === 'circle') {
+    const c = { lat: area.lat, lng: area.lng }, r = area.radius, dLat = r / 110000 * 1.05;
+    return p => Math.abs(p.lat - c.lat) <= dLat && haversine(c, p) <= r;
+  }
+  if (area.type === 'polygon') {
+    const pts = area.path; let n = -90, s = 90, e = -180, w = 180;
+    for (const [la, ln] of pts) { n = Math.max(n, la); s = Math.min(s, la); e = Math.max(e, ln); w = Math.min(w, ln); }
+    return p => {
+      if (p.lat > n || p.lat < s || p.lng > e || p.lng < w) return false;
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const [yi, xi] = pts[i], [yj, xj] = pts[j];
+        if (((yi > p.lat) !== (yj > p.lat)) && (p.lng < (xj - xi) * (p.lat - yi) / (yj - yi) + xi)) inside = !inside;
+      }
+      return inside;
+    };
+  }
+  return () => true;
+}
+function areaCenter(area) {
+  if (!area) return null;
+  if (area.type === 'circle') return { lat: area.lat, lng: area.lng };
+  if (area.type === 'polygon') {
+    const n = area.path.length; let la = 0, ln = 0;
+    for (const [a, b] of area.path) { la += a; ln += b; }
+    return { lat: la / n, lng: ln / n };
+  }
+  if (area.type === 'viewport') { const c = map.getCenter(); return { lat: c.lat(), lng: c.lng() }; }
+  let lng = (area.east + area.west) / 2; if (area.west > area.east) lng += 180;
+  return { lat: (area.north + area.south) / 2, lng };
+}
+function areaBounds(area) {
+  const b = new google.maps.LatLngBounds();
+  if (area.type === 'rect') { b.extend({ lat: area.north, lng: area.east }); b.extend({ lat: area.south, lng: area.west }); }
+  else if (area.type === 'circle') { const d = area.radius / 111320, dl = d / Math.cos(area.lat * Math.PI / 180); b.extend({ lat: area.lat + d, lng: area.lng + dl }); b.extend({ lat: area.lat - d, lng: area.lng - dl }); }
+  else if (area.type === 'polygon') area.path.forEach(([la, ln]) => b.extend({ lat: la, lng: ln }));
+  return b;
+}
+const TYPE_LABEL = { rect: '矩形', circle: '円', polygon: '多角形', viewport: '表示中の範囲' };
+function areaLabel(area) {
+  if (!area) return '表示中の範囲';
+  let detail = '';
+  if (area.type === 'circle') detail = `半径 ${fmtDist(area.radius)}`;
+  if (area.type === 'polygon') detail = `${area.path.length}頂点`;
+  const base = area.name ? `${area.name}` : `${TYPE_LABEL[area.type]}エリア`;
+  return detail ? `${base}（${detail}）` : base;
+}
+
+/* 図形を地図に描いてエリアとして設定 */
+const SHAPE_STYLE = { strokeColor: ACCENT, strokeOpacity: .9, strokeWeight: 2, fillColor: ACCENT, fillOpacity: .07 };
+function setArea(area, { fit = true, persist = true } = {}) {
+  removeShape();
+  S.area = area;
+  if (area && map) {
+    let shape;
+    const opts = { ...SHAPE_STYLE, map, editable: true, clickable: true, draggable: false };
+    if (area.type === 'rect') {
+      shape = new google.maps.Rectangle({ ...opts, bounds: { north: area.north, south: area.south, east: area.east, west: area.west } });
+      shape.addListener('bounds_changed', () => { const j = shape.getBounds().toJSON(); Object.assign(S.area, j); onAreaEdited(); });
+    } else if (area.type === 'circle') {
+      shape = new google.maps.Circle({ ...opts, center: { lat: area.lat, lng: area.lng }, radius: area.radius });
+      shape.addListener('center_changed', () => { const c = shape.getCenter(); S.area.lat = c.lat(); S.area.lng = c.lng(); onAreaEdited(); });
+      shape.addListener('radius_changed', () => { S.area.radius = shape.getRadius(); syncRadiusBox(); onAreaEdited(); });
+    } else if (area.type === 'polygon') {
+      shape = new google.maps.Polygon({ ...opts, paths: area.path.map(([lat, lng]) => ({ lat, lng })) });
+      const path = shape.getPath();
+      const upd = () => { S.area.path = path.getArray().map(ll => [ll.lat(), ll.lng()]); onAreaEdited(); };
+      ['set_at', 'insert_at', 'remove_at'].forEach(ev => path.addListener(ev, upd));
+    }
+    // 図形の中をクリックしても、地図クリック（ピン追加）と同じ扱いにする
+    shape.addListener('click', e => onMapClick(e));
+    S.shape = shape;
+    if (fit) map.fitBounds(areaBounds(area), 40);
+  }
+  updateAreaUI();
+  if (persist) { S.settings.area = area; saveSettings(); }
+  scheduleRefresh();
+}
+function removeShape() {
+  if (S.shape) { google.maps.event.clearInstanceListeners(S.shape); if (S.shape.getPath) google.maps.event.clearInstanceListeners(S.shape.getPath()); S.shape.setMap(null); S.shape = null; }
+}
+const onAreaEdited = debounce(() => { S.settings.area = S.area; saveSettings(); updateAreaUI(); scheduleRefresh(); }, 60);
+function clearArea() { setArea(null); }
+
+function updateAreaUI() {
+  const mode = S.draw ? S.draw.type : (S.area ? S.area.type : 'viewport');
+  $$('.tools [data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  $('#btnClearArea').disabled = !S.area;
+  $('#areaLabel').textContent = areaLabel(S.area);
+  $('#radiusBox').hidden = !(S.area?.type === 'circle') || !!S.draw;
+  syncRadiusBox();
+}
+function syncRadiusBox() {
+  if (S.area?.type !== 'circle') return;
+  const r = S.area.radius, unit = $('#radiusUnit');
+  if (document.activeElement === $('#radiusVal')) return;
+  if (r >= 1000) { unit.value = 'km'; $('#radiusVal').value = +(r / 1000).toFixed(2); }
+  else { unit.value = 'm'; $('#radiusVal').value = Math.round(r); }
+}
+function applyRadiusInput() {
+  if (S.area?.type !== 'circle' || !S.shape) return;
+  const v = parseFloat($('#radiusVal').value); if (!(v > 0)) return;
+  const r = $('#radiusUnit').value === 'km' ? v * 1000 : v;
+  S.shape.setRadius(r);
+}
+
+/* =====================================================================
+ * エリアの描画（自前実装）
+ * ===================================================================== */
+function px2ll(clientX, clientY) {
+  const r = $('#map').getBoundingClientRect();
+  return projOverlay.getProjection().fromContainerPixelToLatLng(new google.maps.Point(clientX - r.left, clientY - r.top));
+}
+function ll2px(ll) { return projOverlay.getProjection().fromLatLngToContainerPixel(ll); }
+
+function startDraw(type) {
+  if (!map || !projOverlay.getProjection()) return;
+  const prev = S.draw ? S.draw.prevArea : (S.area ? structuredClone(S.area) : null);
+  cancelDraw(true);
+  infoWindow.close();
+  S.draw = { type, prevArea: prev };
+  removeShape();
+  const hint = $('#drawHint'), txt = $('#drawHintText');
+  hint.hidden = false;
+  $('#drawUndo').hidden = $('#drawFinish').hidden = type !== 'polygon';
+  if (type === 'rect' || type === 'circle') {
+    txt.textContent = type === 'rect' ? 'ドラッグで四角を描いてください' : '中心からドラッグして円を描いてください（タップで中心だけ指定も可）';
+    const ov = $('#drawOverlay'); ov.hidden = false;
+  } else {
+    txt.textContent = 'クリックで頂点を追加。最初の点／ダブルクリック／［完了］で確定';
+    S.draw.pts = [];
+    S.draw.line = new google.maps.Polyline({ map, path: [], clickable: false, strokeColor: ACCENT, strokeWeight: 2 });
+    S.draw.preview = new google.maps.Polyline({ map, path: [], clickable: false, strokeOpacity: 0,
+      icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: .8, strokeColor: ACCENT, scale: 2 }, offset: '0', repeat: '10px' }] });
+    S.draw.dots = [];
+    map.setOptions({ disableDoubleClickZoom: true, draggableCursor: 'crosshair', clickableIcons: false });
+  }
+  updateAreaUI();
+}
+function endDrawUI() {
+  const d = S.draw; if (!d) return;
+  $('#drawHint').hidden = true; $('#drawOverlay').hidden = true;
+  d.temp?.setMap(null); d.line?.setMap(null); d.preview?.setMap(null); d.dots?.forEach(x => x.setMap(null));
+  map.setOptions({ disableDoubleClickZoom: false, draggableCursor: null, clickableIcons: true });
+  S.draw = null;
+}
+function cancelDraw(silent) {
+  const d = S.draw; if (!d) return;
+  endDrawUI();
+  if (!silent) setArea(d.prevArea, { fit: false }); else updateAreaUI();
+}
+
+// 矩形・円：透明なオーバーレイでポインター操作を受け取る（マウス・タッチ共通）
+(function setupDragDraw() {
+  const ov = $('#drawOverlay');
+  ov.addEventListener('pointerdown', e => {
+    const d = S.draw; if (!d || (d.type !== 'rect' && d.type !== 'circle')) return;
+    ov.setPointerCapture(e.pointerId);
+    d.start = px2ll(e.clientX, e.clientY); d.sx = e.clientX; d.sy = e.clientY;
+    if (d.type === 'rect') d.temp = new google.maps.Rectangle({ ...SHAPE_STYLE, map, clickable: false, bounds: new google.maps.LatLngBounds(d.start, d.start) });
+    else d.temp = new google.maps.Circle({ ...SHAPE_STYLE, map, clickable: false, center: d.start, radius: 1 });
+  });
+  ov.addEventListener('pointermove', e => {
+    const d = S.draw; if (!d?.temp) return;
+    const cur = px2ll(e.clientX, e.clientY);
+    if (d.type === 'rect') { const b = new google.maps.LatLngBounds(); b.extend(d.start); b.extend(cur); d.temp.setBounds(b); }
+    else { const r = haversine({ lat: d.start.lat(), lng: d.start.lng() }, { lat: cur.lat(), lng: cur.lng() }); d.temp.setRadius(r); $('#drawHintText').textContent = `半径 ${fmtDist(r)}`; }
+  });
+  const up = e => {
+    const d = S.draw; if (!d?.temp) return;
+    const moved = Math.hypot(e.clientX - d.sx, e.clientY - d.sy);
+    if (d.type === 'rect') {
+      if (moved < 8) { d.temp.setMap(null); d.temp = null; toast('ドラッグして四角を描いてください'); return; }
+      const j = d.temp.getBounds().toJSON();
+      endDrawUI(); setArea({ type: 'rect', ...j }, { fit: false });
+    } else {
+      let r = d.temp.getRadius();
+      if (moved < 8) { // タップのみ → 画面幅の1/6を初期半径に
+        const b = map.getBounds().toJSON();
+        r = Math.max(50, haversine({ lat: d.start.lat(), lng: b.west }, { lat: d.start.lat(), lng: b.east }) / 6);
+      }
+      const c = d.start;
+      endDrawUI(); setArea({ type: 'circle', lat: c.lat(), lng: c.lng(), radius: Math.round(r) }, { fit: false });
+      toast('半径は左上の入力欄か、円の端のハンドルで調整できます');
+    }
+  };
+  ov.addEventListener('pointerup', up);
+  ov.addEventListener('pointercancel', () => { const d = S.draw; if (d?.temp) { d.temp.setMap(null); d.temp = null; } });
+  // オーバーレイ上でもホイールで拡大縮小できるようにする
+  ov.addEventListener('wheel', e => { e.preventDefault(); map.setZoom(map.getZoom() + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+})();
+
+// 多角形：地図クリックで頂点を追加（描画中も地図は動かせる）
+function polygonClick(latLng) {
+  const d = S.draw, p = ll2px(latLng);
+  if (d.pts.length >= 3 && Math.hypot(p.x - ll2px(d.pts[0]).x, p.y - ll2px(d.pts[0]).y) < 14) return finishPolygon();
+  if (d.pts.length && Math.hypot(p.x - ll2px(d.pts.at(-1)).x, p.y - ll2px(d.pts.at(-1)).y) < 5) return; // ダブルクリックの重複
+  d.pts.push(latLng);
+  d.line.setPath(d.pts);
+  d.dots.push(new google.maps.Circle({ map, center: latLng, clickable: false, strokeColor: ACCENT, strokeWeight: 2, fillColor: '#fff', fillOpacity: 1,
+    radius: Math.max(1, 6 * 156543.03392 * Math.cos(latLng.lat() * Math.PI / 180) / 2 ** map.getZoom()) }));
+}
+function updatePolygonPreview(latLng) {
+  const d = S.draw; if (!d?.pts?.length) return;
+  d.preview.setPath([d.pts.at(-1), latLng, d.pts[0]]);
+}
+function undoPolygon() {
+  const d = S.draw; if (!d?.pts?.length) return;
+  d.pts.pop(); d.dots.pop()?.setMap(null); d.line.setPath(d.pts);
+  if (!d.pts.length) d.preview.setPath([]);
+}
+function finishPolygon() {
+  const d = S.draw; if (!d || d.type !== 'polygon') return;
+  if (d.pts.length < 3) { toast('頂点を3つ以上置いてください'); return; }
+  const path = d.pts.map(ll => [ll.lat(), ll.lng()]);
+  endDrawUI(); setArea({ type: 'polygon', path }, { fit: false });
+}
+
+/* =====================================================================
+ * 地図クリック（ピン追加・POI）
+ * ===================================================================== */
+async function onMapClick(e) {
+  if (S.draw) { if (S.draw.type === 'polygon' && e.latLng) polygonClick(e.latLng); return; }
+  closeMenus();
+  // POI（お店など）をクリックした場合
+  if (e.placeId) {
+    if (!S.settings.addMode) return; // 追加モードOFFなら Google 標準の吹き出し
+    e.stop?.();
+    showPlaceCandidate({ placeId: e.placeId, latLng: e.latLng });
+    return;
+  }
+  if (!S.settings.addMode || !e.latLng) return;
+  if (infoWindow.isOpen ?? infoWindow.getMap()) { infoWindow.close(); hideRing(); clearSelection(); return; }
+  openPinForm(null, { lat: e.latLng.lat(), lng: e.latLng.lng() });
+}
+
+/* =====================================================================
+ * 場所検索（Places API (New) / PlaceAutocompleteElement）
+ * ===================================================================== */
+let pac = null;
+async function initPlacesSearch() {
+  const wrap = $('#searchWrap');
+  try {
+    const { PlaceAutocompleteElement } = await google.maps.importLibrary('places');
+    if (!PlaceAutocompleteElement) throw new Error('PlaceAutocompleteElement が利用できません');
+    pac = new PlaceAutocompleteElement({});
+    pac.setAttribute('placeholder', '場所を検索してピンを追加');
+    try { pac.locationBias = map.getBounds() || map.getCenter(); } catch {}
+    wrap.innerHTML = ''; wrap.appendChild(pac);
+    pac.addEventListener('gmp-select', async ev => { // 現行版
+      try { const place = ev.placePrediction.toPlace(); await fetchAndShowPlace(place); } catch (err) { placesError(err); }
+    });
+    pac.addEventListener('gmp-placeselect', async ev => { // 旧プレビュー版
+      try { await fetchAndShowPlace(ev.place); } catch (err) { placesError(err); }
+    });
+  } catch (err) {
+    console.warn(err);
+    $('#searchFallback').textContent = '場所検索を利用できません（Places API (New) を有効にしてください）';
+  }
+}
+function placesError(err) { console.error(err); toast('場所の情報を取得できませんでした。Places API (New) が有効か確認してください', 5000); }
+async function fetchAndShowPlace(place) {
+  await place.fetchFields({ fields: ['displayName', 'formattedAddress', 'location', 'websiteURI', 'viewport'] });
+  if (!place.location) return;
+  if (place.viewport) map.fitBounds(place.viewport); else { map.panTo(place.location); map.setZoom(17); }
+  showCandidate({ name: place.displayName || '', address: place.formattedAddress || '', url: place.websiteURI || '',
+    lat: place.location.lat(), lng: place.location.lng() });
+}
+async function showPlaceCandidate({ placeId, latLng }) {
+  try {
+    const { Place } = await google.maps.importLibrary('places');
+    const place = new Place({ id: placeId });
+    await place.fetchFields({ fields: ['displayName', 'formattedAddress', 'location', 'websiteURI'] });
+    const loc = place.location || latLng;
+    showCandidate({ name: place.displayName || '', address: place.formattedAddress || '', url: place.websiteURI || '', lat: loc.lat(), lng: loc.lng() });
+  } catch (err) {
+    console.warn(err);
+    openPinForm(null, { lat: latLng.lat(), lng: latLng.lng() });
+  }
+}
+function showCandidate(c) {
+  if (!candMarker) {
+    const el = document.createElement('div'); el.className = 'cand';
+    el.innerHTML = `<svg width="28" height="36" viewBox="0 0 26 34"><path d="M13 33C13 33 1.5 19.8 1.5 12.6A11.5 11.5 0 0 1 24.5 12.6C24.5 19.8 13 33 13 33Z" fill="#5f6368" stroke="#fff" stroke-width="2" stroke-dasharray="3 2"/><text x="13" y="17" font-size="13" text-anchor="middle" fill="#fff" font-weight="700">?</text></svg>`;
+    candMarker = new AdvancedMarker({ content: el, zIndex: 95000 });
+  }
+  candMarker.position = { lat: c.lat, lng: c.lng }; candMarker.map = map;
+  const div = document.createElement('div'); div.className = 'iw';
+  div.innerHTML = `<div class="iw-title">${esc(c.name || '選択した地点')}</div><div class="iw-addr">${esc(c.address)}</div>
+    <div class="iw-acts"><button type="button" class="btn primary sm" data-act="add">＋ ピンとして追加</button></div>`;
+  div.querySelector('[data-act=add]').onclick = () => { infoWindow.close(); openPinForm(null, c); };
+  infoWindow.setOptions({ content: div, position: { lat: c.lat, lng: c.lng }, pixelOffset: new google.maps.Size(0, -36) });
+  infoWindow.open({ map });
+  const off = infoWindow.addListener('closeclick', () => { if (candMarker) candMarker.map = null; off.remove(); });
+}
+function hideCandidate() { if (candMarker) candMarker.map = null; }
+
+/* =====================================================================
+ * 一覧の計算と描画
+ * ===================================================================== */
+let refreshQueued = false;
+function scheduleRefresh() {
+  if (refreshQueued) return; refreshQueued = true;
+  requestAnimationFrame(() => { refreshQueued = false; refresh(); });
+}
+function distanceOrigin() {
+  if (S.settings.distBase === 'me' && S.myPos) return S.myPos;
+  const a = currentFilterArea();
+  return a ? areaCenter(a) : null;
+}
+function passFilters(p) {
+  const f = S.filter;
+  if (f.color && p.color !== f.color) return false;
+  if (f.tag && !p.tags.includes(f.tag)) return false;
+  if (f.keyword) {
+    let hay = hayCache.get(p); if (!hay) { hay = normText(p.name + '\n' + p.memo + '\n' + p.address); hayCache.set(p, hay); }
+    for (const w of f.keyword.split(/\s+/)) if (w && !hay.includes(w)) return false;
+  }
+  return true;
+}
+function refresh() {
+  const area = map ? currentFilterArea() : null;
+  const contains = makeContains(area);
+  const dimOutside = !!S.area;
+  const origin = map ? distanceOrigin() : null;
+  const rows = [];
+  for (const p of S.pins) {
+    const inside = !area || contains(p);
+    const rec = markers.get(p.id);
+    if (rec) { const dim = dimOutside && !inside; if (rec.dim !== dim) { rec.dim = dim; rec.el.classList.toggle('dim', dim); } }
+    if (!inside || !passFilters(p)) continue;
+    rows.push({ pin: p, dist: origin ? haversine(origin, p) : null });
+  }
+  const sort = S.settings.sort || 'distance';
+  const byName = (a, b) => coll.compare(a.pin.name, b.pin.name);
+  if (sort === 'name') rows.sort(byName);
+  else if (sort === 'distance') rows.sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity) || byName(a, b));
+  else if (sort === 'date') rows.sort((a, b) => b.pin.date.localeCompare(a.pin.date) || String(b.pin.createdAt).localeCompare(String(a.pin.createdAt)));
+  else if (sort === 'category') rows.sort((a, b) => {
+    const ta = a.pin.tags[0], tb = b.pin.tags[0];
+    if (!ta !== !tb) return ta ? -1 : 1;
+    return (ta && tb ? coll.compare(ta, tb) : 0) || byName(a, b);
+  });
+  S.rows = rows;
+  renderList();
+}
+
+function rowHtml({ pin: p, dist }) {
+  const tags = p.tags.map(t => `<button type="button" class="tag" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
+  return `<li class="row${p.id === S.selectedId ? ' sel' : ''}" data-id="${esc(p.id)}">
+    <span class="dot" style="background:${p.color}"></span>
+    <div class="body">
+      <div class="name">${esc(p.name)}</div>
+      ${p.memo ? `<div class="memo">${esc(p.memo)}</div>` : ''}
+      ${tags ? `<div class="tags">${tags}</div>` : ''}
+    </div>
+    <div class="meta">
+      <span class="dist">${fmtDist(dist)}</span>
+      <div class="acts">
+        <button type="button" class="ic" data-act="edit" title="編集">✎</button>
+        <button type="button" class="ic" data-act="del" title="削除">🗑</button>
+        <a class="ic" data-act="gmaps" href="${gmapsDirUrl(p)}" target="_blank" rel="noopener" title="Googleマップで開く（経路案内）">↗</a>
+      </div>
+    </div></li>`;
+}
+let moreObserver;
+function renderList() {
+  const list = $('#list');
+  const n = S.rows.length;
+  $('#countLabel').textContent = `${n.toLocaleString()}件のピン`;
+  const scroll = list.scrollTop;
+  if (!S.pins.length) {
+    list.innerHTML = `<li class="empty">まだピンがありません。<br>地図をクリックして追加するか、<br>Googleマップのデータをインポートしてください。<br>
+      <button type="button" class="btn primary" id="btnSample">サンプルデータを読み込む</button></li>`;
+    $('#btnSample').onclick = loadSample;
+    return;
+  }
+  if (!n) {
+    list.innerHTML = `<li class="empty">${S.filter.keyword || S.filter.tag || S.filter.color ? '条件に合うピンはありません。' : 'このエリアにピンはありません。'}</li>`;
+    return;
+  }
+  const limit = Math.min(n, S.renderLimit);
+  let html = '';
+  for (let i = 0; i < limit; i++) html += rowHtml(S.rows[i]);
+  if (n > limit) html += `<li class="more" id="moreRow">残り ${n - limit}件を読み込み中…</li>`;
+  list.innerHTML = html;
+  list.scrollTop = scroll;
+  if (S.hoverId) list.querySelector(`.row[data-id="${CSS.escape(S.hoverId)}"]`)?.classList.add('hover');
+  const more = $('#moreRow');
+  if (more) {
+    moreObserver?.disconnect();
+    moreObserver = new IntersectionObserver(ents => {
+      if (ents.some(e => e.isIntersecting)) { moreObserver.disconnect(); S.renderLimit += LIST_CHUNK; renderList(); }
+    }, { root: list, rootMargin: '200px' });
+    moreObserver.observe(more);
+  }
+}
+function scrollRowIntoView(id) {
+  const idx = S.rows.findIndex(r => r.pin.id === id);
+  if (idx < 0) return;
+  if (idx >= S.renderLimit) { S.renderLimit = idx + LIST_CHUNK; renderList(); }
+  const row = $(`#list .row[data-id="${CSS.escape(id)}"]`);
+  row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+/* タグ・色フィルタの選択肢を作り直す */
+function rebuildFilterOptions() {
+  const tagCount = new Map(), colorSet = new Map();
+  for (const p of S.pins) { for (const t of p.tags) tagCount.set(t, (tagCount.get(t) || 0) + 1); colorSet.set(p.color, (colorSet.get(p.color) || 0) + 1); }
+  const sel = $('#fTag'), cur = S.filter.tag;
+  const tags = [...tagCount.keys()].sort(coll.compare);
+  sel.innerHTML = `<option value="">すべてのタグ</option>` + tags.map(t => `<option value="${esc(t)}">${esc(t)}（${tagCount.get(t)}）</option>`).join('');
+  if (cur && !tagCount.has(cur)) S.filter.tag = '';
+  sel.value = S.filter.tag;
+  if (S.filter.color && !colorSet.has(S.filter.color)) S.filter.color = '';
+  const colors = [...colorSet.keys()].sort((a, b) => (COLORS.indexOf(a) + 1 || 99) - (COLORS.indexOf(b) + 1 || 99));
+  $('#fColors').innerHTML = `<button type="button" class="sw-all${S.filter.color ? '' : ' on'}" data-color="">全色</button>` +
+    colors.map(c => `<button type="button" class="sw${S.filter.color === c ? ' on' : ''}" data-color="${c}" style="background:${c}" title="${c}（${colorSet.get(c)}件）"></button>`).join('');
+}
+
+/* =====================================================================
+ * 選択・強調表示（一覧 ⇔ 地図）
+ * ===================================================================== */
+function hoverPin(id) {
+  if (S.hoverId === id) return;
+  if (S.hoverId) { setMarkerHighlight(S.hoverId, false); $(`#list .row[data-id="${CSS.escape(S.hoverId)}"]`)?.classList.remove('hover'); }
+  S.hoverId = id;
+  if (id) { setMarkerHighlight(id, true); showRing(S.pinById.get(id)); }
+  else if (S.selectedId && (infoWindow.isOpen ?? true)) { setMarkerHighlight(S.selectedId, true); showRing(S.pinById.get(S.selectedId)); }
+  else hideRing();
+}
+function clearSelection() {
+  if (S.selectedId) { setMarkerHighlight(S.selectedId, false); $(`#list .row[data-id="${CSS.escape(S.selectedId)}"]`)?.classList.remove('sel'); }
+  S.selectedId = null;
+}
+function selectPin(id, { fromMap = false, pan = false } = {}) {
+  const pin = S.pinById.get(id); if (!pin) return;
+  hideCandidate();
+  clearSelection();
+  S.selectedId = id;
+  setMarkerHighlight(id, true);
+  showRing(pin);
+  $(`#list .row[data-id="${CSS.escape(id)}"]`)?.classList.add('sel');
+  if (pan) {
+    const z = Math.max(map.getZoom(), 16);
+    map.setZoom(z); map.panTo({ lat: pin.lat, lng: pin.lng });
+    if (isMobile()) {
+      const panel = $('#panel');
+      if (panel.offsetHeight > innerHeight * .6) setSheet('half');
+      map.panBy(0, Math.round($('#panel').offsetHeight / 2));
+    }
+  }
+  openInfo(pin);
+  if (fromMap) scrollRowIntoView(id);
+}
+function openInfo(pin) {
+  const div = document.createElement('div'); div.className = 'iw';
+  const tags = pin.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('');
+  div.innerHTML = `<div class="iw-title">${esc(pin.name)}</div>
+    ${pin.address ? `<div class="iw-addr">${esc(pin.address)}</div>` : ''}
+    ${tags ? `<div class="iw-tags">${tags}</div>` : ''}
+    ${pin.memo ? `<div class="iw-memo">${esc(pin.memo)}</div>` : ''}
+    ${isUrl(pin.url) ? `<div class="iw-url"><a href="${esc(pin.url)}" target="_blank" rel="noopener">${esc(pin.url)}</a></div>` : ''}
+    <div class="iw-addr">登録日：${esc(pin.date)}</div>
+    <div class="iw-acts">
+      <button type="button" class="btn sm" data-act="edit">編集</button>
+      <button type="button" class="btn sm danger" data-act="del">削除</button>
+      <a class="btn sm" href="${gmapsDirUrl(pin)}" target="_blank" rel="noopener">Googleマップで開く</a>
+    </div>`;
+  div.querySelector('[data-act=edit]').onclick = () => openPinForm(pin);
+  div.querySelector('[data-act=del]').onclick = () => deletePin(pin.id);
+  infoWindow.setOptions({ content: div, position: { lat: pin.lat, lng: pin.lng }, pixelOffset: new google.maps.Size(0, -36) });
+  infoWindow.open({ map, shouldFocus: false });
+}
+
+/* =====================================================================
+ * ピンの追加・編集・削除
+ * ===================================================================== */
+let editing = null; // {pin|null, base}
+let addrTouched = false;
+function openPinForm(pin, base = {}) {
+  hideCandidate();
+  editing = { pin };
+  const f = $('#pinForm');
+  const src = pin || { name: base.name || '', memo: '', tags: [], color: S.settings.lastColor || DEFAULT_COLOR, url: base.url || '', address: base.address || '', lat: base.lat, lng: base.lng, date: today() };
+  $('#pinDlgTitle').textContent = pin ? 'ピンを編集' : 'ピンを追加';
+  f.pinName.value = src.name; f.memo.value = src.memo; f.tags.value = src.tags.join(', ');
+  f.url.value = src.url; f.address.value = src.address;
+  f.lat.value = (+src.lat).toFixed(7) * 1; f.lng.value = (+src.lng).toFixed(7) * 1; f.date.value = src.date;
+  $('#pinDelete').hidden = !pin;
+  renderColorPicker(src.color);
+  renderTagSuggest();
+  addrTouched = !!src.address;
+  $('#pinDialog').showModal();
+  setTimeout(() => f.pinName.focus(), 30);
+  if (!pin && !src.address) reverseGeocode(src.lat, src.lng, true);
+}
+function renderColorPicker(color) {
+  const box = $('#colorPicker');
+  const isPreset = COLORS.includes(color);
+  box.innerHTML = COLORS.map(c => `<button type="button" class="sw${c === color ? ' on' : ''}" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') +
+    `<input type="color" id="colorCustom" value="${color}" title="その他の色"${isPreset ? '' : ' style="outline:2px solid var(--text)"'}>`;
+  box.dataset.value = color;
+  box.onclick = e => { const b = e.target.closest('[data-c]'); if (b) renderColorPicker(b.dataset.c); };
+  $('#colorCustom').oninput = e => { box.dataset.value = e.target.value; $$('.sw', box).forEach(s => s.classList.remove('on')); };
+}
+function renderTagSuggest() {
+  const f = $('#pinForm');
+  const used = new Set(splitTags(f.tags.value));
+  const all = new Map();
+  for (const p of S.pins) for (const t of p.tags) all.set(t, (all.get(t) || 0) + 1);
+  const top = [...all.entries()].filter(([t]) => !used.has(t)).sort((a, b) => b[1] - a[1]).slice(0, 14);
+  $('#tagSuggest').innerHTML = top.map(([t]) => `<button type="button" class="tag" data-add="${esc(t)}">＋${esc(t)}</button>`).join('');
+}
+async function reverseGeocode(lat, lng, onlyIfEmpty) {
+  if (!geocoder) return;
+  const f = $('#pinForm');
+  try {
+    const { results } = await geocoder.geocode({ location: { lat: +lat, lng: +lng } });
+    if (!results?.length) return;
+    const addr = results[0].formatted_address.replace(/^日本、\s*/, '').replace(/^〒\d{3}-\d{4}\s*/, '');
+    if (onlyIfEmpty && (addrTouched || f.address.value)) return;
+    if (!$('#pinDialog').open) return;
+    f.address.value = addr;
+  } catch (e) { console.warn(e); if (!onlyIfEmpty) toast('住所を取得できませんでした（Geocoding API が有効か確認してください）', 4000); }
+}
+function submitPinForm(e) {
+  e.preventDefault();
+  const f = $('#pinForm');
+  const name = f.pinName.value.trim();
+  if (!name) { f.pinName.focus(); toast('名前を入力してください'); return; }
+  const lat = parseFloat(f.lat.value), lng = parseFloat(f.lng.value);
+  if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) { toast('緯度・経度が正しくありません'); return; }
+  const url = f.url.value.trim();
+  if (url && !isUrl(url)) { f.url.focus(); toast('URL は http:// か https:// で始めてください'); return; }
+  const color = validColor($('#colorPicker').dataset.value) || DEFAULT_COLOR;
+  const data = { name, memo: f.memo.value.replace(/\s+$/, ''), tags: splitTags(f.tags.value), color, url, address: f.address.value.trim(),
+    lat, lng, date: f.date.value || today(), updatedAt: new Date().toISOString() };
+  let pin = editing.pin;
+  if (pin) { Object.assign(pin, data); hayCache.delete(pin); updatePinMarker(pin); }
+  else { pin = normPin({ ...data, id: uid(), createdAt: new Date().toISOString() }); S.pins.push(pin); S.pinById.set(pin.id, pin); addPinMarker(pin); }
+  S.settings.lastColor = color; saveSettings();
+  savePins();
+  $('#pinDialog').close();
+  rebuildFilterOptions();
+  refresh();
+  selectPin(pin.id, { fromMap: true });
+  toast(editing.pin ? '保存しました' : 'ピンを追加しました');
+}
+async function deletePin(id) {
+  const pin = S.pinById.get(id); if (!pin) return;
+  const ok = await confirmDlg('ピンを削除', `「${esc(pin.name)}」を削除します。よろしいですか？<br><small style="color:var(--sub)">この操作は元に戻せません。</small>`, '削除する', true);
+  if (!ok) return;
+  S.pins = S.pins.filter(p => p.id !== id); S.pinById.delete(id);
+  removePinMarker(id);
+  if (S.selectedId === id) { S.selectedId = null; infoWindow.close(); hideRing(); }
+  if (S.hoverId === id) S.hoverId = null;
+  savePins(); rebuildFilterOptions(); refresh();
+  if ($('#pinDialog').open) $('#pinDialog').close();
+  toast('削除しました');
+}
+
+/* =====================================================================
+ * 保存エリア
+ * ===================================================================== */
+async function saveCurrentArea() {
+  let area = S.area ? structuredClone(S.area) : null;
+  if (!area) { const v = viewportArea(); if (!v) return; area = { ...v, type: 'rect' }; }
+  const res = await ask({ title: 'エリアを保存', html: S.area ? '' : '<small style="color:var(--sub)">表示中の範囲を矩形エリアとして保存します。</small>',
+    input: { label: 'エリア名', value: area.name || '', placeholder: '例：渋谷周辺、京都旅行' },
+    buttons: [{ label: 'キャンセル', value: null }, { label: '保存', value: 'save', primary: true }] });
+  if (!res) return;
+  const name = res.input;
+  const existing = S.areas.find(a => a.name === name);
+  if (existing && !(await confirmDlg('上書きの確認', `「${esc(name)}」は既にあります。上書きしますか？`, '上書き'))) return;
+  const { id: _i, savedId: _s, createdAt: _c, ...geom } = area;
+  const rec = { ...geom, name, id: existing?.id || uid(), createdAt: existing?.createdAt || new Date().toISOString() };
+  if (existing) Object.assign(existing, rec); else S.areas.push(rec);
+  saveAreas();
+  if (S.area) { S.area.name = name; S.settings.area = S.area; saveSettings(); updateAreaUI(); }
+  else setArea(structuredClone(rec), { fit: false });
+  renderAreasMenu();
+  toast(`エリア「${name}」を保存しました`);
+}
+function renderAreasMenu() {
+  const m = $('#areasMenu');
+  const items = S.areas.slice().sort((a, b) => coll.compare(a.name, b.name)).map(a => `
+    <div class="area-item" data-id="${esc(a.id)}">
+      <span class="nm" title="${esc(a.name)}">${esc(a.name)}</span><span class="ty">${TYPE_LABEL[a.type] || ''}</span>
+      <button type="button" class="btn sm" data-act="load">呼び出す</button>
+      <button type="button" class="ic" data-act="del" title="削除">🗑</button>
+    </div>`).join('');
+  m.innerHTML = `<button type="button" class="menu-item" data-act="save">💾 現在のエリアに名前を付けて保存</button><div class="menu-hr"></div>` +
+    (items || '<div class="menu-note">保存したエリアはまだありません</div>');
+}
+async function onAreasMenuClick(e) {
+  const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
+  if (act === 'save') { closeMenus(); return saveCurrentArea(); }
+  const id = e.target.closest('.area-item')?.dataset.id;
+  const a = S.areas.find(x => x.id === id); if (!a) return;
+  if (act === 'load') { closeMenus(); cancelDraw(true); setArea(structuredClone(a), { fit: true }); toast(`「${a.name}」を呼び出しました`); }
+  if (act === 'del') {
+    closeMenus();
+    if (!(await confirmDlg('保存エリアを削除', `「${esc(a.name)}」を削除しますか？`, '削除する', true))) return;
+    S.areas = S.areas.filter(x => x.id !== id); saveAreas(); renderAreasMenu();
+  }
+}
+
+/* =====================================================================
+ * 現在地
+ * ===================================================================== */
+function locate({ pan = true } = {}) {
+  return new Promise(resolve => {
+    if (!navigator.geolocation) { toast('このブラウザは現在地の取得に対応していません'); return resolve(null); }
+    toast('現在地を取得中…', 0);
+    navigator.geolocation.getCurrentPosition(pos => {
+      S.myPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      if (meMarker) { meMarker.position = S.myPos; meMarker.map = map; }
+      if (pan && map) { map.panTo(S.myPos); if (map.getZoom() < 15) map.setZoom(15); }
+      toast('現在地を表示しました');
+      scheduleRefresh();
+      resolve(S.myPos);
+    }, err => {
+      toast(err.code === 1 ? '位置情報の利用が許可されていません' : '現在地を取得できませんでした（https または localhost で開いてください）', 4500);
+      resolve(null);
+    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+  });
+}
+
+/* =====================================================================
+ * インポート
+ * ===================================================================== */
+async function importFile(file) {
+  const lower = file.name.toLowerCase();
+  const baseName = file.name.replace(/\.[^.]+$/, '');
+  try {
+    let parsed;
+    if (lower.endsWith('.kmz')) parsed = parseKML(await unzipKml(await file.arrayBuffer()));
+    else if (lower.endsWith('.kml')) parsed = parseKML(await file.text());
+    else if (lower.endsWith('.csv') || lower.endsWith('.txt')) parsed = parseCSVImport(await file.text(), baseName);
+    else if (lower.endsWith('.json') || lower.endsWith('.geojson')) {
+      const obj = JSON.parse((await file.text()).replace(/^﻿/, ''));
+      if (obj && (obj.app === 'areapins' || (Array.isArray(obj.pins) && !obj.type))) return restoreBackup(obj);
+      parsed = parseGeoJSON(obj, baseName);
+    } else throw new Error('対応していないファイル形式です（KML / KMZ / GeoJSON / JSON / CSV）');
+    await mergeImported(parsed, file.name);
+  } catch (e) {
+    console.error(e);
+    await ask({ title: '読み込みに失敗しました', html: esc(e.message || String(e)) });
+  }
+}
+
+/* KMZ（zip）から KML を取り出す：ブラウザ標準の DecompressionStream を使用 */
+async function unzipKml(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('KMZ ファイルを展開できませんでした');
+  const count = dv.getUint16(eocd + 10, true);
+  let off = dv.getUint32(eocd + 16, true);
+  const entries = [];
+  for (let i = 0; i < count; i++) {
+    if (dv.getUint32(off, true) !== 0x02014b50) break;
+    const method = dv.getUint16(off + 10, true), size = dv.getUint32(off + 20, true);
+    const nLen = dv.getUint16(off + 28, true), xLen = dv.getUint16(off + 30, true), cLen = dv.getUint16(off + 32, true);
+    const local = dv.getUint32(off + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(off + 46, off + 46 + nLen));
+    entries.push({ name, method, size, local });
+    off += 46 + nLen + xLen + cLen;
+  }
+  const ent = entries.find(e => /(^|\/)doc\.kml$/i.test(e.name)) || entries.find(e => /\.kml$/i.test(e.name));
+  if (!ent) throw new Error('KMZ の中に KML ファイルが見つかりません');
+  const start = ent.local + 30 + dv.getUint16(ent.local + 26, true) + dv.getUint16(ent.local + 28, true);
+  const data = u8.subarray(start, start + ent.size);
+  if (ent.method === 0) return new TextDecoder().decode(data);
+  if (ent.method !== 8) throw new Error('未対応の圧縮形式です');
+  if (typeof DecompressionStream === 'undefined') throw new Error('このブラウザは KMZ の展開に対応していません。KML 形式で書き出してください');
+  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new TextDecoder().decode(await new Response(stream).arrayBuffer());
+}
+
+function htmlToText(html) {
+  if (!html) return '';
+  const s = String(html).replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li)>/gi, '\n');
+  const doc = new DOMParser().parseFromString(s, 'text/html');
+  return (doc.body.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+}
+function kmlColorToHex(c) { // aabbggrr → #rrggbb
+  const m = /^[0-9a-f]{2}([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec((c || '').trim());
+  return m ? `#${m[3]}${m[2]}${m[1]}`.toLowerCase() : null;
+}
+/* KML（Googleマイマップ等） */
+function parseKML(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('KML の形式が正しくありません');
+  const kids = (el, tag) => [...el.children].filter(c => c.localName === tag);
+  const kid = (el, tag) => kids(el, tag)[0];
+  const txt = (el, tag) => kid(el, tag)?.textContent.trim() || '';
+  const styles = new Map();
+  for (const st of doc.getElementsByTagName('Style')) {
+    const col = st.getElementsByTagName('IconStyle')[0]?.getElementsByTagName('color')[0]?.textContent;
+    if (st.getAttribute('id') && col) styles.set('#' + st.getAttribute('id'), kmlColorToHex(col));
+  }
+  for (const sm of doc.getElementsByTagName('StyleMap')) {
+    const pair = [...sm.getElementsByTagName('Pair')].find(p => txt(p, 'key') === 'normal');
+    const url = pair && txt(pair, 'styleUrl');
+    if (sm.getAttribute('id') && url && styles.has(url)) styles.set('#' + sm.getAttribute('id'), styles.get(url));
+  }
+  const pins = []; let skipped = 0;
+  for (const pm of doc.getElementsByTagName('Placemark')) {
+    const coordsText = pm.getElementsByTagName('Point')[0]?.getElementsByTagName('coordinates')[0]?.textContent.trim();
+    if (!coordsText) { skipped++; continue; } // 線・ポリゴンは対象外
+    const [lng, lat] = coordsText.split(/[\s,]+/).map(Number);
+    const name = txt(pm, 'name');
+    let memo = htmlToText(txt(pm, 'description'));
+    const extra = [];
+    for (const d of pm.getElementsByTagName('Data')) {
+      const k = d.getAttribute('name'), v = d.getElementsByTagName('value')[0]?.textContent.trim();
+      if (k && v && !/^(name|description|名前|説明|gx_media_links)$/i.test(k) && !memo.includes(v)) extra.push(`${k}: ${v}`);
+    }
+    if (extra.length) memo = (memo ? memo + '\n' : '') + extra.join('\n');
+    const addr = txt(pm, 'address');
+    let color = null;
+    const su = txt(pm, 'styleUrl');
+    const mm = /-([0-9a-f]{6})(?:-|$)/i.exec(su); // マイマップ形式 "#icon-1899-0288D1-nodesc"
+    if (mm) color = '#' + mm[1].toLowerCase();
+    else if (styles.has(su)) color = styles.get(su);
+    const inline = kid(pm, 'Style')?.getElementsByTagName('IconStyle')[0]?.getElementsByTagName('color')[0]?.textContent;
+    if (inline) color = kmlColorToHex(inline) || color;
+    // フォルダ（マイマップのレイヤー）名をタグにする
+    const tags = [];
+    let p = pm.parentElement;
+    while (p) { if (p.localName === 'Folder') { const fn = txt(p, 'name'); if (fn) tags.unshift(fn); } p = p.parentElement; }
+    pins.push({ name, memo, address: addr, lat, lng, color, tags });
+  }
+  return { pins, skipped, note: skipped ? `線・図形など ${skipped}件はピンではないため読み込みませんでした。` : '' };
+}
+
+/* Google マップの URL から座標を取り出す */
+function coordsFromUrl(url) {
+  if (!url) return null;
+  let s = String(url); try { s = decodeURIComponent(s); } catch {}
+  const pats = [/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/, /@(-?\d+\.\d+),(-?\d+\.\d+)/, /[?&](?:q|query|ll|destination|center)=(-?\d+\.\d+),\s*\+?(-?\d+\.\d+)/, /\/(?:search|place|dir)\/(-?\d+\.\d+),\s*\+?(-?\d+\.\d+)/];
+  for (const re of pats) { const m = re.exec(s); if (m) { const lat = +m[1], lng = +m[2]; if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0)) return { lat, lng }; } }
+  return null;
+}
+/* GeoJSON（Googleテイクアウト「保存した場所」など） */
+function parseGeoJSON(obj, baseName) {
+  const feats = obj.type === 'FeatureCollection' ? obj.features : obj.type === 'Feature' ? [obj] : null;
+  if (!Array.isArray(feats)) throw new Error('GeoJSON（FeatureCollection）ではありません');
+  const pins = [], missing = []; let skipped = 0;
+  const takeout = feats.some(f => f.properties && (f.properties.google_maps_url || f.properties['Google Maps URL'] || f.properties.location || f.properties.Location));
+  const fileTag = takeout && baseName ? baseName : null;
+  for (const f of feats) {
+    const pr = f.properties || {};
+    const loc = pr.location || pr.Location || {};
+    const url = pr.google_maps_url || pr['Google Maps URL'] || pr.url || '';
+    const name = loc.name || loc['Business Name'] || pr.Title || pr.name || pr.Name || pr.title || '';
+    const address = loc.address || loc.Address || pr.address || '';
+    const memoParts = [pr.Comment, pr.comment, pr.description, pr.Description, pr.note, pr.memo].filter(v => typeof v === 'string' && v.trim());
+    const date = String(pr.date || pr.Published || pr.Updated || '').slice(0, 10);
+    const tags = fileTag ? [fileTag] : splitTags(pr.tags || pr.category || '');
+    let lat, lng;
+    if (f.geometry?.type === 'Point') [lng, lat] = f.geometry.coordinates;
+    else if (f.geometry) { skipped++; continue; }
+    const gc = loc['Geo Coordinates'];
+    if ((!lat && !lng) && gc) { lat = +gc.Latitude; lng = +gc.Longitude; }
+    const item = { name, memo: memoParts.join('\n'), address, url, date, tags, color: validColor(pr['marker-color']) };
+    if (isFinite(lat) && isFinite(lng) && !(lat === 0 && lng === 0)) pins.push({ ...item, lat, lng });
+    else { const c = coordsFromUrl(url); if (c) pins.push({ ...item, ...c }); else missing.push(item); }
+  }
+  return { pins, missing, skipped, note: skipped ? `ポイント以外の図形 ${skipped}件は読み込みませんでした。` : '' };
+}
+
+/* CSV パーサ（ダブルクォート・改行入りセル対応） */
+function parseCSV(text) {
+  text = text.replace(/^﻿/, '');
+  const firstLine = text.slice(0, text.indexOf('\n') >>> 0);
+  const delim = (firstLine.split('\t').length > firstLine.split(',').length) ? '\t' : ',';
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+      else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === delim) { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(c => c.trim() !== ''));
+}
+function parseCSVImport(text, baseName) {
+  const rows = parseCSV(text);
+  if (!rows.length) throw new Error('CSV にデータがありません');
+  const H = {
+    name: /^(名前|名称|name|title|タイトル|場所)$/i, lat: /^(緯度|lat|latitude|y)$/i, lng: /^(経度|lng|lon|long|longitude|x)$/i,
+    memo: /^(メモ|memo|note|notes|説明|description)$/i, comment: /^(comment|コメント)$/i, tags: /^(タグ|tags?|カテゴリ|category|categories)$/i,
+    url: /^(url|リンク|link)$/i, address: /^(住所|address)$/i, color: /^(色|color|colour)$/i, date: /^(登録日|date|日付|created)$/i,
+  };
+  const head = rows[0].map(h => h.trim());
+  const idx = {};
+  head.forEach((h, i) => { for (const [k, re] of Object.entries(H)) if (idx[k] == null && re.test(h)) idx[k] = i; });
+  let body = rows.slice(1);
+  if (idx.name == null && idx.lat == null) {
+    // ヘッダーなし：名前, 緯度, 経度, メモ, タグ の順とみなす
+    if (rows[0].length >= 3 && isFinite(parseFloat(rows[0][1])) && isFinite(parseFloat(rows[0][2]))) {
+      Object.assign(idx, { name: 0, lat: 1, lng: 2, memo: 3, tags: 4 }); body = rows;
+    } else throw new Error('CSV の見出し行を認識できませんでした。「名前, 緯度, 経度, メモ, タグ」の列を用意してください');
+  }
+  const isTakeout = idx.lat == null && idx.url != null; // テイクアウトのリスト CSV（座標なし）
+  const pins = [], missing = [];
+  const get = (r, k) => idx[k] != null ? (r[idx[k]] ?? '').trim() : '';
+  for (const r of body) {
+    const memo = [get(r, 'memo'), get(r, 'comment')].filter(Boolean).join('\n');
+    const tags = splitTags(get(r, 'tags'));
+    if (isTakeout && baseName && !tags.includes(baseName)) tags.unshift(baseName);
+    const item = { name: get(r, 'name'), memo, tags, url: get(r, 'url'), address: get(r, 'address'), color: validColor(get(r, 'color')), date: get(r, 'date') };
+    if (!item.name && !item.url) continue;
+    const lat = parseFloat(get(r, 'lat')), lng = parseFloat(get(r, 'lng'));
+    if (isFinite(lat) && isFinite(lng)) pins.push({ ...item, lat, lng });
+    else { const c = coordsFromUrl(item.url); if (c) pins.push({ ...item, ...c }); else missing.push(item); }
+  }
+  return { pins, missing, note: '' };
+}
+
+/* 座標がない項目を名前（＋住所）で検索して位置を補う */
+async function geocodeMissing(missing) {
+  let Place;
+  try { ({ Place } = await google.maps.importLibrary('places')); } catch { return []; }
+  const found = [];
+  for (let i = 0; i < missing.length; i++) {
+    const m = missing[i];
+    toast(`場所を検索中… ${i + 1} / ${missing.length}`, 0);
+    const textQuery = [m.name, m.address].filter(Boolean).join(' ');
+    if (!textQuery) continue;
+    try {
+      const { places } = await Place.searchByText({ textQuery, fields: ['location', 'formattedAddress', 'displayName'], maxResultCount: 1, language: 'ja' });
+      const p = places?.[0];
+      if (p?.location) found.push({ ...m, name: m.name || p.displayName, address: m.address || p.formattedAddress || '', lat: p.location.lat(), lng: p.location.lng() });
+    } catch (e) { console.warn('search failed', m.name, e); }
+    await sleep(120);
+  }
+  toast(`${found.length} / ${missing.length}件の位置が見つかりました`, 3500);
+  return found;
+}
+
+/* 取り込み（重複チェック付き） */
+async function mergeImported({ pins: raw, missing = [], note = '' }, fileName) {
+  let incoming = raw.map(normPin).filter(Boolean);
+  if (missing.length) {
+    const list = missing.slice(0, 8).map(m => `<li>${esc(m.name || m.url)}</li>`).join('') + (missing.length > 8 ? `<li>…ほか ${missing.length - 8}件</li>` : '');
+    const go = await ask({ title: '座標のない項目があります',
+      html: `${missing.length}件は座標が含まれていません（Googleテイクアウトのリスト CSV など）。<ul class="dup-list">${list}</ul>
+      名前で場所を検索して位置を補いますか？<br><small style="color:var(--sub)">Places API (New) のテキスト検索を ${missing.length}回呼び出します（利用料金がかかる場合があります）。</small>`,
+      buttons: [{ label: 'キャンセル', value: 'cancel' }, { label: '座標なしは読み込まない', value: 'skip' }, { label: '検索して補う', value: 'search', primary: true }] });
+    if (go === 'cancel' || go == null) return;
+    if (go === 'search') incoming = incoming.concat((await geocodeMissing(missing)).map(normPin).filter(Boolean));
+  }
+  if (!incoming.length) { await ask({ title: '読み込めるピンがありません', html: esc(note || 'ファイルにポイント（ピン）が見つかりませんでした。') }); return; }
+
+  // 重複検出：同じ名前 かつ 15m 以内（既存データ・ファイル内の両方）
+  const byName = new Map();
+  const keyOf = p => normText(p.name).replace(/\s+/g, '');
+  for (const p of S.pins) { const k = keyOf(p); (byName.get(k) || byName.set(k, []).get(k)).push(p); }
+  const dups = [], fresh = [];
+  for (const p of incoming) {
+    const k = keyOf(p), cands = byName.get(k) || [];
+    if (cands.some(c => haversine(c, p) <= DUP_DISTANCE_M)) dups.push(p);
+    else { fresh.push(p); (byName.get(k) || byName.set(k, []).get(k)).push(p); }
+  }
+  let toAdd = fresh;
+  if (dups.length) {
+    const list = dups.slice(0, 12).map(p => `<li>${esc(p.name)}</li>`).join('') + (dups.length > 12 ? `<li>…ほか ${dups.length - 12}件</li>` : '');
+    const choice = await ask({ title: '重複するピンがあります',
+      html: `読み込む ${incoming.length}件のうち <b>${dups.length}件</b> は、同じ名前・同じ場所のピンが既にあります（またはファイル内で重複しています）。<ul class="dup-list">${list}</ul>`,
+      buttons: [{ label: 'キャンセル', value: 'cancel' }, { label: '重複も含めてすべて追加', value: 'all' }, { label: '重複をスキップして追加', value: 'skip', primary: true }] });
+    if (choice === 'cancel' || choice == null) return;
+    if (choice === 'all') toAdd = fresh.concat(dups);
+  }
+  // ID の衝突を避ける
+  const ids = new Set(S.pins.map(p => p.id));
+  for (const p of toAdd) { if (ids.has(p.id)) p.id = uid(); ids.add(p.id); }
+  S.pins.push(...toAdd);
+  S.pinById = new Map(S.pins.map(p => [p.id, p]));
+  savePins(); buildAllMarkers(); rebuildFilterOptions();
+  if (toAdd.length && map) {
+    const b = new google.maps.LatLngBounds(); toAdd.forEach(p => b.extend(p));
+    if (!S.area) map.fitBounds(b, 40);
+  }
+  refresh();
+  await ask({ title: '読み込み完了', html: `「${esc(fileName)}」から <b>${toAdd.length}件</b> のピンを追加しました。${dups.length && toAdd.length < incoming.length ? `<br>重複 ${dups.length}件はスキップしました。` : ''}${note ? `<br><small style="color:var(--sub)">${esc(note)}</small>` : ''}` });
+}
+
+/* JSON バックアップの復元 */
+async function restoreBackup(obj) {
+  const pins = (obj.pins || []).map(normPin).filter(Boolean);
+  const areas = Array.isArray(obj.areas) ? obj.areas.filter(a => a && a.type && a.name) : [];
+  const choice = await ask({ title: 'バックアップの復元',
+    html: `ピン <b>${pins.length}件</b>・保存エリア <b>${areas.length}件</b> を含むバックアップです。${obj.exportedAt ? `<br><small style="color:var(--sub)">作成日時：${esc(new Date(obj.exportedAt).toLocaleString('ja-JP'))}</small>` : ''}<br><br>
+      「置き換え」は現在のデータをすべて消して復元します。「追加」は重複を確認しながら今のデータに加えます。`,
+    buttons: [{ label: 'キャンセル', value: null }, { label: '置き換え', value: 'replace', danger: true }, { label: '追加', value: 'merge', primary: true }] });
+  if (!choice) return;
+  if (choice === 'replace') {
+    if (!(await confirmDlg('置き換えの確認', `現在のピン ${S.pins.length}件と保存エリアはすべて削除されます。よろしいですか？`, '置き換える', true))) return;
+    S.pins = pins; S.areas = areas.map(a => ({ ...a, id: a.id || uid() }));
+    S.pinById = new Map(S.pins.map(p => [p.id, p]));
+    savePins(); saveAreas(); buildAllMarkers(); rebuildFilterOptions(); renderAreasMenu();
+    clearSelection(); infoWindow?.close(); hideRing();
+    refresh(); toast(`復元しました（ピン ${pins.length}件）`);
+  } else {
+    const names = new Set(S.areas.map(a => a.name));
+    for (const a of areas) if (!names.has(a.name)) S.areas.push({ ...a, id: uid() });
+    saveAreas(); renderAreasMenu();
+    await mergeImported({ pins: obj.pins || [], note: '' }, 'バックアップ');
+  }
+}
+
+/* =====================================================================
+ * エクスポート
+ * ===================================================================== */
+function csvCell(v) { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
+function exportCSV(pins, label) {
+  const head = ['名前', '緯度', '経度', 'メモ', 'タグ', '住所', 'URL', '色', '登録日'];
+  const lines = [head.join(',')].concat(pins.map(p => [p.name, p.lat, p.lng, p.memo, p.tags.join(';'), p.address, p.url, p.color, p.date].map(csvCell).join(',')));
+  download(`pins-${label}-${today()}.csv`, '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
+  toast(`${pins.length}件を書き出しました`);
+}
+function exportJSON() {
+  const data = { app: 'areapins', version: 1, exportedAt: new Date().toISOString(), pins: S.pins, areas: S.areas };
+  download(`areapins-backup-${today()}.json`, JSON.stringify(data, null, 2), 'application/json');
+  toast('バックアップを書き出しました');
+}
+
+async function loadSample() {
+  try {
+    const res = await fetch('sample-pins.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    const obj = await res.json();
+    const names = new Set(S.areas.map(a => a.name));
+    for (const a of obj.areas || []) if (!names.has(a.name)) S.areas.push({ ...a, id: uid() });
+    saveAreas(); renderAreasMenu();
+    await mergeImported({ pins: obj.pins || [], note: '' }, 'sample-pins.json');
+  } catch (e) {
+    console.warn(e);
+    await ask({ title: 'サンプルを自動で読み込めませんでした', html: 'ファイルを直接開いている（file://）場合は自動読み込みができません。<br>［インポート］から同じフォルダの <code>sample-pins.json</code> を選んでください。' });
+  }
+}
+
+/* =====================================================================
+ * スマホ用ボトムシート
+ * ===================================================================== */
+function sheetHeights() {
+  const top = $('#topbar').offsetHeight;
+  return { peek: 150, half: Math.round(innerHeight * .45), full: innerHeight - top - 8 };
+}
+function setSheet(state) {
+  const h = sheetHeights()[state] || sheetHeights().half;
+  document.documentElement.style.setProperty('--sheet-h', h + 'px');
+  S.sheet = state;
+}
+(function setupSheet() {
+  const handle = $('#sheetHandle'), panel = $('#panel');
+  let startY, startH, moved;
+  handle.addEventListener('pointerdown', e => {
+    if (!isMobile()) return;
+    handle.setPointerCapture(e.pointerId);
+    startY = e.clientY; startH = panel.offsetHeight; moved = false; panel.classList.add('dragging');
+  });
+  handle.addEventListener('pointermove', e => {
+    if (startY == null) return;
+    const dy = startY - e.clientY; if (Math.abs(dy) > 4) moved = true;
+    const { peek, full } = sheetHeights();
+    document.documentElement.style.setProperty('--sheet-h', Math.max(peek * .6, Math.min(full, startH + dy)) + 'px');
+  });
+  const end = () => {
+    if (startY == null) return;
+    panel.classList.remove('dragging');
+    const hs = sheetHeights();
+    if (!moved) setSheet(S.sheet === 'peek' ? 'half' : S.sheet === 'half' ? 'full' : 'peek');
+    else {
+      const h = panel.offsetHeight;
+      setSheet(Object.entries(hs).sort((a, b) => Math.abs(a[1] - h) - Math.abs(b[1] - h))[0][0]);
+    }
+    startY = null;
+  };
+  handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
+  addEventListener('resize', debounce(() => { if (isMobile()) setSheet(S.sheet || 'half'); }, 150));
+  if (isMobile()) setSheet('half');
+})();
+
+/* =====================================================================
+ * イベント設定
+ * ===================================================================== */
+function closeMenus() { $$('.menu-pop.open').forEach(m => m.classList.remove('open')); }
+function toggleMenu(id) { const m = $(id); const open = !m.classList.contains('open'); closeMenus(); if (open) m.classList.add('open'); }
+
+function bindUI() {
+  // エリアツール
+  $$('.tools [data-mode]').forEach(b => b.addEventListener('click', () => {
+    const mode = b.dataset.mode;
+    closeMenus();
+    if (mode === 'viewport') { cancelDraw(true); clearArea(); return; }
+    if (!map) return;
+    if (S.draw?.type === mode) { cancelDraw(); return; }
+    startDraw(mode);
+  }));
+  $('#btnClearArea').onclick = () => { cancelDraw(true); clearArea(); };
+  $('#drawCancel').onclick = () => cancelDraw();
+  $('#drawFinish').onclick = finishPolygon;
+  $('#drawUndo').onclick = undoPolygon;
+  $('#radiusVal').addEventListener('input', debounce(applyRadiusInput, 300));
+  $('#radiusVal').addEventListener('change', applyRadiusInput);
+  $('#radiusUnit').addEventListener('change', applyRadiusInput);
+  $('#btnAreas').onclick = e => { e.stopPropagation(); renderAreasMenu(); toggleMenu('#areasMenu'); };
+  $('#areasMenu').addEventListener('click', e => { e.stopPropagation(); onAreasMenuClick(e); });
+  $('#btnSaveArea').onclick = saveCurrentArea;
+
+  // インポート／エクスポート
+  $('#btnImport').onclick = () => { closeMenus(); $('#fileInput').click(); };
+  $('#fileInput').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await importFile(f); };
+  $('#btnExport').onclick = e => { e.stopPropagation(); toggleMenu('#exportMenu'); };
+  $('#exportMenu').addEventListener('click', e => {
+    const k = e.target.closest('[data-export]')?.dataset.export; if (!k) return;
+    closeMenus();
+    if (k === 'csv-all') exportCSV(S.pins, 'all');
+    if (k === 'csv-list') exportCSV(S.rows.map(r => r.pin), 'list');
+    if (k === 'json') exportJSON();
+  });
+  document.addEventListener('click', e => { if (!e.target.closest('.menu')) closeMenus(); });
+  // ファイルのドラッグ＆ドロップでもインポート
+  document.addEventListener('dragover', e => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+  document.addEventListener('drop', e => { const f = e.dataTransfer?.files?.[0]; if (f) { e.preventDefault(); importFile(f); } });
+
+  // 絞り込み・並び替え
+  $('#fKeyword').addEventListener('input', debounce(e => { S.filter.keyword = normText(e.target.value.trim()); S.renderLimit = LIST_CHUNK; refresh(); }, 150));
+  $('#fTag').onchange = e => { S.filter.tag = e.target.value; S.renderLimit = LIST_CHUNK; refresh(); };
+  $('#fSort').value = S.settings.sort || 'distance';
+  $('#fSort').onchange = e => { S.settings.sort = e.target.value; saveSettings(); S.renderLimit = LIST_CHUNK; $('#list').scrollTop = 0; refresh(); };
+  $('#fDistBase').value = S.settings.distBase || 'area';
+  $('#fDistBase').onchange = async e => {
+    S.settings.distBase = e.target.value; saveSettings();
+    if (e.target.value === 'me' && !S.myPos) { const p = await locate({ pan: false }); if (!p) { e.target.value = 'area'; S.settings.distBase = 'area'; } }
+    refresh();
+  };
+  $('#fColors').addEventListener('click', e => {
+    const b = e.target.closest('[data-color]'); if (!b) return;
+    S.filter.color = S.filter.color === b.dataset.color ? '' : b.dataset.color;
+    rebuildFilterOptions(); S.renderLimit = LIST_CHUNK; refresh();
+  });
+
+  // 一覧の操作（イベント委譲）
+  const list = $('#list');
+  list.addEventListener('click', e => {
+    const row = e.target.closest('.row'); if (!row) return;
+    const id = row.dataset.id;
+    const tagBtn = e.target.closest('[data-tag]');
+    if (tagBtn) { S.filter.tag = tagBtn.dataset.tag; $('#fTag').value = S.filter.tag; S.renderLimit = LIST_CHUNK; refresh(); return; }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'gmaps') return; // リンクはそのまま開く
+    if (act === 'edit') { openPinForm(S.pinById.get(id)); return; }
+    if (act === 'del') { deletePin(id); return; }
+    if (map) selectPin(id, { pan: true });
+  });
+  list.addEventListener('mouseover', e => {
+    const row = e.target.closest('.row');
+    const id = row?.dataset.id || null;
+    if (id !== S.hoverId) { hoverPin(id); row?.classList.add('hover'); }
+  });
+  list.addEventListener('mouseleave', () => hoverPin(null));
+
+  // 追加モード・現在地
+  const addBtn = $('#btnAddMode');
+  const syncAdd = () => { addBtn.classList.toggle('on', !!S.settings.addMode); addBtn.title = `地図クリックでピン追加：${S.settings.addMode ? 'ON' : 'OFF'}`; };
+  if (S.settings.addMode == null) S.settings.addMode = true;
+  syncAdd();
+  addBtn.onclick = () => { S.settings.addMode = !S.settings.addMode; saveSettings(); syncAdd(); toast(`地図クリックでのピン追加を${S.settings.addMode ? 'ON' : 'OFF'}にしました`); };
+  $('#btnLocate').onclick = () => locate();
+
+  // ピン編集フォーム
+  $('#pinForm').addEventListener('submit', submitPinForm);
+  $('#pinCancel').onclick = () => $('#pinDialog').close();
+  $('#pinDelete').onclick = () => editing?.pin && deletePin(editing.pin.id);
+  $('#btnGeocode').onclick = () => { const f = $('#pinForm'); addrTouched = false; reverseGeocode(f.lat.value, f.lng.value, false); };
+  $('#addrInput').addEventListener('input', () => addrTouched = true);
+  $('#tagSuggest').addEventListener('click', e => {
+    const t = e.target.closest('[data-add]')?.dataset.add; if (!t) return;
+    const f = $('#pinForm'); f.tags.value = splitTags(f.tags.value).concat(t).join(', '); renderTagSuggest();
+  });
+  $('#pinForm').tags.addEventListener('input', debounce(renderTagSuggest, 200));
+
+  // キーボード
+  document.addEventListener('keydown', e => {
+    if (!S.draw || document.querySelector('dialog[open]')) return;
+    if (e.key === 'Escape') cancelDraw();
+    if (e.key === 'Enter' && S.draw.type === 'polygon') finishPolygon();
+    if (e.key === 'Backspace' && S.draw.type === 'polygon' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); undoPolygon(); }
+  });
+}
+
+/* =====================================================================
+ * 設定ダイアログ・PWA（ホーム画面に追加）
+ * ===================================================================== */
+let deferredInstall = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; renderInstallArea(); });
+addEventListener('appinstalled', () => { deferredInstall = null; toast('アプリとして追加しました'); renderInstallArea(); });
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function renderInstallArea() {
+  const box = $('#installArea'); if (!box) return;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isStandalone()) box.innerHTML = '<p class="hint" style="margin:0">アプリとして起動しています。</p>';
+  else if (!location.protocol.startsWith('http')) box.innerHTML = '<p class="hint" style="margin:0">アプリとして追加するには、https で公開された URL（または http://localhost）で開いてください。</p>';
+  else if (deferredInstall) { box.innerHTML = '<button type="button" class="btn primary" id="btnInstall">📲 ホーム画面／デスクトップに追加</button>';
+    $('#btnInstall').onclick = async () => { deferredInstall.prompt(); await deferredInstall.userChoice.catch(() => {}); deferredInstall = null; renderInstallArea(); }; }
+  else if (ios) box.innerHTML = '<p class="hint" style="margin:0">Safari の共有ボタン（□↑）→「ホーム画面に追加」でアプリとして使えます。</p>';
+  else box.innerHTML = '<p class="hint" style="margin:0">ブラウザのメニュー（⋮）→「アプリをインストール」または「ホーム画面に追加」で追加できます。</p>';
+}
+function openSettings() {
+  closeMenus();
+  const cfg = getKeyConfig(), f = $('#settingsForm');
+  const st = { user: `<b>自分のキー</b>（${esc(maskKey(cfg.apiKey))}）を使用中`, builtin: '<b>配布者のキー</b>を使用中', none: 'APIキーが未設定です' }[cfg.source];
+  $('#keyStatus').innerHTML = st + (cfg.source === 'user' && cfg.hasBuiltin ? '<br><small>キーを削除すると配布者のキーに戻ります。</small>' : '');
+  f.apiKey.value = cfg.source === 'user' ? cfg.apiKey : '';
+  f.mapId.value = cfg.source === 'user' && cfg.mapId !== 'DEMO_MAP_ID' ? cfg.mapId : '';
+  $('#originHint').textContent = location.protocol.startsWith('http') ? `${location.origin}/*` : '（https で公開した URL）';
+  $('#settingsReset').hidden = cfg.source !== 'user';
+  renderInstallArea();
+  $('#settingsDialog').showModal();
+}
+function bindSettings() {
+  $('#btnSettings').onclick = openSettings;
+  $('#settingsCancel').onclick = () => $('#settingsDialog').close();
+  $('#settingsForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const f = e.target, before = getKeyConfig();
+    saveUserConfig(f.apiKey.value, f.mapId.value);
+    const after = getKeyConfig();
+    $('#settingsDialog').close();
+    if (before.apiKey !== after.apiKey || before.mapId !== after.mapId) location.reload();
+  });
+  $('#settingsReset').onclick = async () => {
+    if (!(await confirmDlg('自分のキーを削除', 'このブラウザに保存した API キーと Map ID を削除して再読み込みします。', '削除する', true))) return;
+    saveUserConfig(''); location.reload();
+  };
+}
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator) || !location.protocol.startsWith('http')) return;
+  addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(e => console.warn('SW 登録失敗', e)));
+}
+
+/* ---------- 起動 ---------- */
+loadAll();
+bindUI();
+bindSettings();
+registerServiceWorker();
+rebuildFilterOptions();
+renderList();
+initMap();
+</script>
+</body>
+</html>
