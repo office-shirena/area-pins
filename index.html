@@ -123,6 +123,14 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .acts{display:flex;gap:2px}
 .ic{width:28px;height:28px;border-radius:6px;border:0;background:none;display:inline-flex;align-items:center;justify-content:center;color:var(--sub);text-decoration:none;font-size:15px}
 .ic:hover{background:#e8eaed;color:var(--text)}
+.area-search{display:flex;gap:6px;padding:0 14px 8px}
+.area-search input{flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:#fff}
+.list-head{display:flex;align-items:center;gap:8px;padding:7px 14px;background:#f8f9fa;border-bottom:1px solid var(--line);font-size:12px;font-weight:700;color:var(--sub)}
+.list-head .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pnum,.pr{width:22px;height:22px;border-radius:50%;background:#7b1fa2;color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.row .pnum{margin-top:1px}
+.pr{border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.45);transform:translateY(50%)}
+.badge{font-size:11px;color:#137333;background:#e6f4ea;border-radius:10px;padding:1px 8px;margin-left:6px;font-weight:400}
 .more{padding:14px;text-align:center;color:var(--sub);font-size:12px}
 .empty{padding:28px 18px;text-align:center;color:var(--sub);line-height:1.7}
 .empty .btn{margin-top:10px}
@@ -264,6 +272,10 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
       <div id="countLabel">0件のピン</div>
       <button class="btn sm" id="btnSaveArea" title="このエリアに名前を付けて保存">エリアを保存</button>
     </div>
+    <form class="area-search" id="areaSearch" autocomplete="off">
+      <input type="search" id="areaQuery" placeholder="表示中の範囲で場所を探す（例：ラーメン）" enterkeyhint="search" aria-label="エリアの中で場所を探す">
+      <button type="submit" class="btn primary sm">探す</button>
+    </form>
     <div class="filters">
       <input type="search" id="fKeyword" placeholder="キーワード（名前・メモ・住所）" autocomplete="off">
       <div class="frow">
@@ -789,6 +801,7 @@ function areaLabel(area) {
 const SHAPE_STYLE = { strokeColor: ACCENT, strokeOpacity: .9, strokeWeight: 2, fillColor: ACCENT, fillOpacity: .07 };
 function setArea(area, { fit = true, persist = true } = {}) {
   removeShape();
+  clearAreaSearch({ keepText: true }); // エリアが変わったら前の検索結果は消す（入力した言葉は残す）
   S.area = area;
   if (area && map) {
     let shape;
@@ -826,6 +839,7 @@ function updateAreaUI() {
   $$('.tools [data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
   $('#btnClearArea').disabled = !S.area;
   $('#areaLabel').textContent = areaLabel(S.area);
+  $('#areaQuery').placeholder = S.area ? 'この枠の中で場所を探す（例：ラーメン）' : '表示中の範囲で場所を探す（例：ラーメン）';
   $('#radiusBox').hidden = !(S.area?.type === 'circle') || !!S.draw;
   syncRadiusBox();
 }
@@ -1124,22 +1138,129 @@ async function showPlaceCandidate({ placeId, latLng }) {
     openPinForm(null, { lat: latLng.lat(), lng: latLng.lng() });
   }
 }
-function showCandidate(c) {
-  if (!candMarker) {
+/* opts.marker=false：候補マーカーを出さない（エリア検索の番号マーカーに吹き出しだけ付けるとき） */
+function showCandidate(c, { marker = true, offset = -36 } = {}) {
+  if (!marker) hideCandidate();
+  else if (!candMarker) {
     const el = document.createElement('div'); el.className = 'cand';
     el.innerHTML = `<svg width="28" height="36" viewBox="0 0 26 34"><path d="M13 33C13 33 1.5 19.8 1.5 12.6A11.5 11.5 0 0 1 24.5 12.6C24.5 19.8 13 33 13 33Z" fill="#5f6368" stroke="#fff" stroke-width="2" stroke-dasharray="3 2"/><text x="13" y="17" font-size="13" text-anchor="middle" fill="#fff" font-weight="700">?</text></svg>`;
     candMarker = new AdvancedMarker({ content: el, zIndex: 95000 });
   }
-  candMarker.position = { lat: c.lat, lng: c.lng }; candMarker.map = map;
+  if (marker) { candMarker.position = { lat: c.lat, lng: c.lng }; candMarker.map = map; }
   const div = document.createElement('div'); div.className = 'iw';
   div.innerHTML = `<div class="iw-title">${esc(c.name || '選択した地点')}</div><div class="iw-addr">${esc(c.address)}</div>
-    <div class="iw-acts"><button type="button" class="btn primary sm" data-act="add">＋ ピンとして追加</button></div>`;
+    <div class="iw-acts"><button type="button" class="btn primary sm" data-act="add">＋ ピンとして追加</button>
+    ${c.id ? `<a class="btn sm" href="${esc(gmapsPlaceUrl(c))}" target="_blank" rel="noopener">Googleマップで見る</a>` : ''}</div>`;
   div.querySelector('[data-act=add]').onclick = () => { infoWindow.close(); openPinForm(null, c); };
-  infoWindow.setOptions({ content: div, position: { lat: c.lat, lng: c.lng }, pixelOffset: new google.maps.Size(0, -36) });
+  infoWindow.setOptions({ content: div, position: { lat: c.lat, lng: c.lng }, pixelOffset: new google.maps.Size(0, offset) });
   infoWindow.open({ map });
   const off = infoWindow.addListener('closeclick', () => { if (candMarker) candMarker.map = null; off.remove(); });
 }
 function hideCandidate() { if (candMarker) candMarker.map = null; }
+
+/* =====================================================================
+ * エリアの中で場所を探す（Places API (New) の Text Search）
+ *  - 選択中のエリア（なければ表示中の範囲）を囲む四角に限定して検索し、
+ *    円・多角形のときは図形の外の結果を取り除く
+ *  - 1回の検索で最大20件（API の上限）
+ * ===================================================================== */
+const AREA_SEARCH = { query: '', results: [], markers: [], seq: 0, active: -1 };
+function gmapsPlaceUrl(r) {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.name || `${r.lat},${r.lng}`)}${r.id ? `&query_place_id=${encodeURIComponent(r.id)}` : ''}`;
+}
+async function runAreaSearch(q) {
+  q = q.trim();
+  if (!q) { clearAreaSearch(); return; }
+  if (!map) return;
+  const area = currentFilterArea(); if (!area) return;
+  const bounds = area.type === 'viewport' ? map.getBounds() : areaBounds(area);
+  const seq = ++AREA_SEARCH.seq;
+  toast('検索中…', 0);
+  try {
+    const { Place } = await google.maps.importLibrary('places');
+    const { places = [] } = await Place.searchByText({
+      textQuery: q, locationRestriction: bounds, maxResultCount: 20, language: 'ja',
+      fields: ['id', 'displayName', 'formattedAddress', 'location', 'websiteURI'],
+    });
+    if (seq !== AREA_SEARCH.seq) return;
+    const contains = makeContains(area);
+    const results = places.filter(p => p.location)
+      .map(p => ({ id: p.id, name: p.displayName || p.formattedAddress || '', address: p.formattedAddress || '', url: p.websiteURI || '', lat: p.location.lat(), lng: p.location.lng() }))
+      .filter(contains);
+    $('#toast').classList.remove('show');
+    showAreaResults(q, results);
+    if (!results.length) toast(`この範囲に「${q}」は見つかりませんでした`);
+    else if (places.length >= 20) toast('検索結果は一度に20件までです。もっと探すときは枠を小さくしてください', 4500);
+  } catch (err) { if (seq === AREA_SEARCH.seq) placesError(err); }
+}
+function clearAreaResultMarkers() {
+  AREA_SEARCH.markers.forEach(m => m.map = null);
+  AREA_SEARCH.markers = []; AREA_SEARCH.results = []; AREA_SEARCH.active = -1;
+}
+function showAreaResults(q, results) {
+  clearAreaResultMarkers();
+  infoWindow.close();
+  AREA_SEARCH.query = q; AREA_SEARCH.results = results;
+  AREA_SEARCH.markers = results.map((r, i) => {
+    const el = document.createElement('div'); el.className = 'pr'; el.textContent = i + 1;
+    const m = new AdvancedMarker({ map, position: { lat: r.lat, lng: r.lng }, content: el, title: r.name, zIndex: 80000 - i, gmpClickable: true });
+    let last = 0;
+    const onClick = () => { const n = Date.now(); if (n - last < 400) return; last = n; openAreaResult(i, { fromMap: true }); };
+    m.addEventListener?.('gmp-click', onClick);
+    m.addListener('click', onClick);
+    return m;
+  });
+  if (isMobile() && S.sheet === 'peek') setSheet('half');
+  renderList();
+  $('#list').scrollTop = 0;
+}
+function clearAreaSearch({ keepText = false } = {}) {
+  if (!AREA_SEARCH.results.length && !AREA_SEARCH.query) return;
+  AREA_SEARCH.seq++; AREA_SEARCH.query = '';
+  clearAreaResultMarkers();
+  if (!keepText) $('#areaQuery').value = '';
+  infoWindow?.close();
+  renderList();
+}
+function openAreaResult(i, { pan = false, fromMap = false } = {}) {
+  const r = AREA_SEARCH.results[i]; if (!r) return;
+  clearSelection(); hideRing();
+  AREA_SEARCH.active = i;
+  $$('#list .row[data-place]').forEach(el => el.classList.toggle('sel', +el.dataset.place === i));
+  if (pan) {
+    map.panTo({ lat: r.lat, lng: r.lng });
+    if (isMobile()) {
+      if ($('#panel').offsetHeight > innerHeight * .6) setSheet('half');
+      map.panBy(0, Math.round($('#panel').offsetHeight / 2));
+    }
+  }
+  showCandidate(r, { marker: false, offset: -14 });
+  if (fromMap) $(`#list .row[data-place="${i}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function placeRowHtml(r, i, origin) {
+  const added = S.pins.some(p => haversine(p, r) < DUP_DISTANCE_M);
+  return `<li class="row${i === AREA_SEARCH.active ? ' sel' : ''}" data-place="${i}">
+    <span class="pnum">${i + 1}</span>
+    <div class="body">
+      <div class="name">${esc(r.name)}${added ? '<span class="badge">登録済み</span>' : ''}</div>
+      ${r.address ? `<div class="memo">${esc(r.address)}</div>` : ''}
+    </div>
+    <div class="meta">
+      <span class="dist">${origin ? fmtDist(haversine(origin, r)) : ''}</span>
+      <div class="acts">
+        <button type="button" class="ic" data-act="padd" title="ピンとして追加">＋</button>
+        <a class="ic" data-act="gmaps" href="${esc(gmapsPlaceUrl(r))}" target="_blank" rel="noopener" title="Googleマップで見る">↗</a>
+      </div>
+    </div></li>`;
+}
+function areaResultsHtml() {
+  if (!AREA_SEARCH.query) return '';
+  const origin = map ? distanceOrigin() : null;
+  const head = `<li class="list-head"><span class="grow">「${esc(AREA_SEARCH.query)}」の検索結果 ${AREA_SEARCH.results.length}件</span>
+    <button type="button" class="btn sm" data-act="clearsearch">✕ 閉じる</button></li>`;
+  if (!AREA_SEARCH.results.length) return head + '<li class="empty" style="padding:14px">見つかりませんでした。</li>';
+  return head + AREA_SEARCH.results.map((r, i) => placeRowHtml(r, i, origin)).join('');
+}
 
 /* =====================================================================
  * 一覧の計算と描画
@@ -1215,18 +1336,21 @@ function renderList() {
   const n = S.rows.length;
   $('#countLabel').textContent = `${n.toLocaleString()}件のピン`;
   const scroll = list.scrollTop;
+  // エリア検索の結果があれば、自分のピンより上に表示する
+  const places = areaResultsHtml();
+  const pinsHead = places ? `<li class="list-head"><span class="grow">あなたのピン ${n.toLocaleString()}件</span></li>` : '';
   if (!S.pins.length) {
-    list.innerHTML = `<li class="empty">まだピンがありません。<br>地図をクリックして追加するか、<br>Googleマップのデータをインポートしてください。<br>
+    list.innerHTML = places + pinsHead + `<li class="empty">まだピンがありません。<br>地図をクリックして追加するか、<br>Googleマップのデータをインポートしてください。<br>
       <button type="button" class="btn primary" id="btnSample">サンプルデータを読み込む</button></li>`;
     $('#btnSample').onclick = loadSample;
     return;
   }
   if (!n) {
-    list.innerHTML = `<li class="empty">${S.filter.keyword || S.filter.tag || S.filter.color ? '条件に合うピンはありません。' : 'このエリアにピンはありません。'}</li>`;
+    list.innerHTML = places + pinsHead + `<li class="empty">${S.filter.keyword || S.filter.tag || S.filter.color ? '条件に合うピンはありません。' : 'このエリアにピンはありません。'}</li>`;
     return;
   }
   const limit = Math.min(n, S.renderLimit);
-  let html = '';
+  let html = places + pinsHead;
   for (let i = 0; i < limit; i++) html += rowHtml(S.rows[i]);
   if (n > limit) html += `<li class="more" id="moreRow">残り ${n - limit}件を読み込み中…</li>`;
   list.innerHTML = html;
@@ -1283,6 +1407,7 @@ function selectPin(id, { fromMap = false, pan = false } = {}) {
   const pin = S.pinById.get(id); if (!pin) return;
   hideCandidate();
   clearSelection();
+  AREA_SEARCH.active = -1; $$('#list .row[data-place].sel').forEach(el => el.classList.remove('sel'));
   S.selectedId = id;
   setMarkerHighlight(id, true);
   showRing(pin);
@@ -1866,6 +1991,13 @@ function bindUI() {
   $('#btnAreas').onclick = e => { e.stopPropagation(); renderAreasMenu(); toggleMenu('#areasMenu'); };
   $('#areasMenu').addEventListener('click', e => { e.stopPropagation(); onAreasMenuClick(e); });
   $('#btnSaveArea').onclick = saveCurrentArea;
+  $('#areaSearch').addEventListener('submit', e => {
+    e.preventDefault();
+    $('#areaQuery').blur(); // スマホのキーボードを閉じて結果を見えるようにする
+    runAreaSearch($('#areaQuery').value);
+  });
+  // 入力欄の ✕ で空にしたら結果も消す
+  $('#areaQuery').addEventListener('input', e => { if (!e.target.value.trim()) clearAreaSearch(); });
 
   // インポート／エクスポート
   // iPhone / iPad は .kml / .kmz / .geojson などの拡張子を知らないため、accept を付けたままだと
@@ -1906,6 +2038,15 @@ function bindUI() {
   // 一覧の操作（イベント委譲）
   const list = $('#list');
   list.addEventListener('click', e => {
+    if (e.target.closest('[data-act=clearsearch]')) { clearAreaSearch(); return; }
+    const prow = e.target.closest('.row[data-place]');
+    if (prow) { // エリア検索の結果
+      const i = +prow.dataset.place, pact = e.target.closest('[data-act]')?.dataset.act;
+      if (pact === 'gmaps') return;
+      if (pact === 'padd') { openPinForm(null, AREA_SEARCH.results[i]); return; }
+      openAreaResult(i, { pan: true });
+      return;
+    }
     const row = e.target.closest('.row'); if (!row) return;
     const id = row.dataset.id;
     const tagBtn = e.target.closest('[data-tag]');
@@ -1917,7 +2058,7 @@ function bindUI() {
     if (map) selectPin(id, { pan: true });
   });
   list.addEventListener('mouseover', e => {
-    const row = e.target.closest('.row');
+    const row = e.target.closest('.row[data-id]');
     const id = row?.dataset.id || null;
     if (id !== S.hoverId) { hoverPin(id); row?.classList.add('hover'); }
   });
