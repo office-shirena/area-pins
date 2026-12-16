@@ -35,7 +35,9 @@
 <style>
 :root{
   --accent:#1a73e8; --accent-weak:#e8f0fe; --line:#e3e6ea; --text:#202124; --sub:#5f6368;
-  --panel-w:380px; --sheet-h:42vh; --radius:10px;
+  --panel-w:380px; --sheet-h:50vh; --radius:10px;
+  /* 地図の上に重なる UI の大きさ（JS の updateLayout で更新）。地図はこのぶん縮めて、Google のロゴや選んだ場所が隠れないようにする */
+  --left-ui:0px; --bottom-ui:0px; --top-h:64px;
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
@@ -46,12 +48,17 @@ button{cursor:pointer}
 [hidden]{display:none !important}
 
 /* ---------- 上部バー ---------- */
-#topbar{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));border-bottom:1px solid var(--line);flex-wrap:wrap;z-index:6;background:#fff}
-.brand{font-weight:700;white-space:nowrap;font-size:15px}
-#searchRow{display:flex;gap:6px;align-items:center;flex:1 1 320px;min-width:220px;max-width:520px}
-#searchWrap{flex:1;min-width:0;position:relative}
-#searchInput{width:100%;border:1px solid var(--line);border-radius:22px;padding:8px 14px 8px 36px;background:#f1f3f4 no-repeat 12px 50%/16px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%235f6368'%3E%3Cpath d='M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z'/%3E%3C/svg%3E")}
-#searchInput:focus{outline:2px solid var(--accent);outline-offset:-1px;background-color:#fff;border-color:transparent}
+/* 地図の上に浮かせる：［☰］［検索欄］［◎］ */
+#topbar{position:fixed;top:0;left:var(--left-ui);right:0;z-index:6;display:flex;align-items:center;gap:8px;
+  padding:calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 6px calc(12px + env(safe-area-inset-left));
+  pointer-events:none;transition:left .22s ease}
+#topbar > *{pointer-events:auto}
+.round{width:44px;height:44px;flex:none;border-radius:50%;border:0;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25);font-size:19px;
+  display:flex;align-items:center;justify-content:center;color:var(--text)}
+.round:hover{background:#f1f3f4}
+#searchWrap{flex:1;min-width:0;max-width:520px;position:relative}
+#searchInput{width:100%;height:44px;border:0;border-radius:22px;padding:8px 14px 8px 38px;box-shadow:0 2px 8px rgba(0,0,0,.25);background:#fff no-repeat 13px 50%/17px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%235f6368'%3E%3Cpath d='M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z'/%3E%3C/svg%3E")}
+#searchInput:focus{outline:2px solid var(--accent);outline-offset:-1px}
 #searchInput:disabled{color:var(--sub)}
 .sugg{position:absolute;top:calc(100% + 4px);left:0;right:0;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.16);list-style:none;margin:0;padding:4px 0;z-index:40;max-height:60vh;overflow:auto}
 .sugg li{padding:8px 14px;cursor:pointer;line-height:1.4}
@@ -59,11 +66,6 @@ button{cursor:pointer}
 .sugg .main{font-weight:600}
 .sugg .sec{font-size:12px;color:var(--sub)}
 .sugg li.attr{font-size:11px;color:var(--sub);text-align:right;padding:4px 14px 2px;cursor:default;background:none}
-#btnLocateTop{flex:none}
-#searchWrap gmp-place-autocomplete{width:100%}
-.group{display:flex;gap:4px;align-items:center}
-.tools{flex-wrap:nowrap}
-.sep{width:1px;height:22px;background:var(--line);margin:0 4px}
 .btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 10px;white-space:nowrap;line-height:1.3}
 .btn:hover:not(:disabled){background:#f1f3f4}
 .btn.active{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -72,11 +74,18 @@ button{cursor:pointer}
 .btn.danger{color:#c5221f}
 .btn:disabled{opacity:.45;cursor:default}
 .btn.sm{padding:3px 8px;font-size:12px}
-.lbl-sm{display:none}
-.menu{position:relative}
-.menu-pop{position:absolute;top:calc(100% + 4px);right:0;background:#fff;border:1px solid var(--line);border-radius:var(--radius);
-  box-shadow:0 8px 28px rgba(0,0,0,.16);min-width:250px;padding:6px;display:none;z-index:30;max-height:65vh;overflow:auto}
-.menu-pop.open{display:block}
+/* ☰ メニュー（左から開く） */
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:20}
+#drawer{position:fixed;top:0;bottom:0;left:0;width:min(320px,86vw);background:#fff;z-index:21;overflow-y:auto;overscroll-behavior:contain;
+  padding:env(safe-area-inset-top) 0 calc(12px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  box-shadow:4px 0 20px rgba(0,0,0,.2);transform:translateX(-105%);transition:transform .22s ease;visibility:hidden}
+#drawer.open{transform:none;visibility:visible}
+.dr-head{display:flex;align-items:center;gap:8px;padding:12px 10px 8px 18px;font-weight:700;font-size:15px}
+.dr-head span{flex:1}
+.dr-sec{padding:6px 10px 10px;border-top:1px solid var(--line)}
+.dr-title{font-size:12px;color:var(--sub);font-weight:700;padding:6px 8px 6px}
+.dr-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:0 4px}
+.dr-grid .btn{padding:9px 10px}
 .menu-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border:0;background:none;border-radius:6px}
 .menu-item:hover{background:#f1f3f4}
 .menu-note{padding:6px 10px;color:var(--sub);font-size:12px}
@@ -87,15 +96,42 @@ button{cursor:pointer}
 .area-item .ty{color:var(--sub);font-size:11px}
 
 /* ---------- レイアウト ---------- */
-main{flex:1;display:flex;min-height:0;position:relative}
-#panel{width:var(--panel-w);flex:none;display:flex;flex-direction:column;border-right:1px solid var(--line);background:#fff;min-height:0;z-index:4}
-#mapWrap{flex:1;position:relative;min-width:0}
-#map{position:absolute;inset:0;background:#e5e3df}
+main{flex:1;min-height:0;position:relative}
+#mapWrap{position:absolute;inset:0;background:#e5e3df}
+#map{position:absolute;top:0;right:0;bottom:var(--bottom-ui);left:var(--left-ui);background:#e5e3df}
 
-/* ---------- パネル ---------- */
-#sheetHandle{display:none;justify-content:center;padding:8px 0 4px;cursor:grab;touch-action:none}
+/* ---------- 一覧パネル（PC：左から開く／スマホ：下から開く） ---------- */
+#panel{position:fixed;top:0;bottom:0;left:0;width:var(--panel-w);display:flex;flex-direction:column;background:#fff;min-height:0;z-index:7;
+  padding-top:env(safe-area-inset-top);box-shadow:2px 0 14px rgba(0,0,0,.15);transform:translateX(-105%);visibility:hidden;
+  transition:transform .22s ease,visibility .22s}
+body.list-open #panel{transform:none;visibility:visible}
+#sheetHandle{display:none;justify-content:center;padding:10px 0 8px;cursor:grab;touch-action:none}
 #sheetHandle span{width:40px;height:5px;border-radius:3px;background:#c8ccd0}
-.panel-head{padding:10px 14px 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.panel-head{padding:10px 8px 6px 14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#btnList{position:absolute;left:calc(50% + var(--left-ui) / 2);bottom:calc(var(--bottom-ui) + 22px + env(safe-area-inset-bottom));transform:translateX(-50%);
+  z-index:4;border:0;border-radius:22px;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.28);padding:11px 20px;font-weight:700;white-space:nowrap;color:var(--text)}
+#btnList b{color:var(--accent)}
+body.list-open #btnList,body.card-open #btnList{display:none}
+
+/* ---------- 場所・ピンのカード（地図の下に開く） ---------- */
+#card{position:absolute;left:var(--left-ui);right:0;bottom:0;z-index:5;background:#fff;border-radius:16px 16px 0 0;box-shadow:0 -4px 20px rgba(0,0,0,.18);
+  max-height:min(46dvh,360px);overflow-y:auto;overscroll-behavior:contain}
+.card-in{display:flex;gap:12px;max-width:720px;padding:14px 14px calc(12px + env(safe-area-inset-bottom));position:relative}
+.card-photo{flex:none;width:104px;height:104px;border-radius:12px;overflow:hidden;background:#f1f3f4}
+.card-photo img{width:100%;height:100%;object-fit:cover;display:block}
+.card-body{flex:1;min-width:0;padding-right:30px;font-size:13px;line-height:1.55}
+.card-title{font-weight:700;font-size:16px;line-height:1.35;margin-bottom:2px;word-break:break-word}
+.card-rating{color:#b06000;font-size:13px}
+.card-rating small{color:var(--sub)}
+.card-addr{color:var(--sub);font-size:12.5px}
+.card-memo{white-space:pre-wrap;margin:4px 0;max-height:96px;overflow:auto}
+.card-tags{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
+.card-url{word-break:break-all;font-size:12px}
+.card-acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.card-acts a.btn{text-decoration:none;color:var(--accent)}
+.card-attr{font-size:10.5px;color:var(--sub);margin-top:6px}
+.card-attr a{color:inherit}
+.card-close{position:absolute;top:8px;right:8px}
 #areaLabel{font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #countLabel{color:var(--accent);font-weight:700;white-space:nowrap}
 .filters{padding:4px 14px 10px;display:flex;flex-direction:column;gap:6px;border-bottom:1px solid var(--line)}
@@ -136,18 +172,18 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .empty .btn{margin-top:10px}
 
 /* ---------- 地図上の UI ---------- */
-.map-fabs{position:absolute;right:12px;bottom:24px;display:flex;flex-direction:column;gap:8px;z-index:3}
+.map-fabs{position:absolute;right:12px;bottom:calc(var(--bottom-ui) + 24px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px;z-index:3}
 .fab{width:44px;height:44px;border-radius:50%;border:0;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25);font-size:20px;display:flex;align-items:center;justify-content:center;color:var(--sub)}
 .fab.on{background:var(--accent);color:#fff}
-#drawHint{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:rgba(32,33,36,.92);color:#fff;border-radius:22px;padding:6px 8px 6px 16px;display:flex;align-items:center;gap:8px;z-index:4;box-shadow:0 2px 10px rgba(0,0,0,.3);max-width:calc(100% - 24px)}
+#drawHint{position:absolute;top:calc(var(--top-h) + 6px);left:calc(50% + var(--left-ui) / 2);transform:translateX(-50%);background:rgba(32,33,36,.92);color:#fff;border-radius:22px;padding:6px 8px 6px 16px;display:flex;align-items:center;gap:8px;z-index:4;box-shadow:0 2px 10px rgba(0,0,0,.3);max-width:calc(100% - 24px)}
 #drawHint .btn{background:transparent;color:#fff;border-color:rgba(255,255,255,.4);padding:4px 10px}
 #drawHint .btn.primary{background:var(--accent);border-color:var(--accent)}
 #drawHintText{font-size:13px}
 #drawOverlay{position:absolute;inset:0;z-index:2;cursor:crosshair;touch-action:none}
-#radiusBox{position:absolute;top:12px;left:12px;background:#fff;border-radius:var(--radius);box-shadow:0 2px 10px rgba(0,0,0,.2);padding:8px 10px;display:flex;align-items:center;gap:6px;z-index:3}
+#radiusBox{position:absolute;top:calc(var(--top-h) + 6px);left:calc(var(--left-ui) + 12px);background:#fff;border-radius:var(--radius);box-shadow:0 2px 10px rgba(0,0,0,.2);padding:8px 10px;display:flex;align-items:center;gap:6px;z-index:3}
 #radiusBox input{width:90px;border:1px solid var(--line);border-radius:6px;padding:4px 6px}
 #radiusBox select{border:1px solid var(--line);border-radius:6px;padding:4px}
-#toast{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);background:#323232;color:#fff;padding:10px 16px;border-radius:8px;z-index:10;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90%;text-align:center}
+#toast{position:absolute;left:calc(50% + var(--left-ui) / 2);top:calc(var(--top-h) + 8px);transform:translateX(-50%);background:#323232;color:#fff;padding:10px 16px;border-radius:8px;z-index:10;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90%;text-align:center}
 #toast.show{opacity:1}
 #setup{position:absolute;inset:0;background:#f8f9fa;z-index:8;overflow:auto;padding:32px}
 #setup .card{max-width:620px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:14px;padding:24px 28px;line-height:1.8}
@@ -163,15 +199,6 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .me-dot{width:18px;height:18px;border-radius:50%;background:#4285f4;border:3px solid #fff;box-shadow:0 0 0 6px rgba(66,133,244,.25);transform:translateY(50%)}
 .cand{width:28px;height:36px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}
 
-/* 吹き出し */
-.iw{max-width:280px;font-size:13px;line-height:1.55}
-.iw-title{font-weight:700;font-size:15px;margin-bottom:2px}
-.iw-addr{color:var(--sub);font-size:12px}
-.iw-memo{white-space:pre-wrap;margin:6px 0;max-height:160px;overflow:auto}
-.iw-tags{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
-.iw-url{word-break:break-all;font-size:12px}
-.iw-acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
-.iw-acts a.btn{text-decoration:none;color:var(--accent)}
 
 /* ダイアログ */
 dialog{border:0;border-radius:14px;padding:0;box-shadow:0 12px 40px rgba(0,0,0,.3);width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
@@ -200,24 +227,15 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 
 /* ---------- スマホ ---------- */
 @media (max-width: 768px){
-  #topbar{padding:calc(6px + env(safe-area-inset-top)) 8px 6px;gap:6px}
-  .brand{display:none}
-  #searchRow{flex:1 1 100%;max-width:none;order:-1}
-  .tools{flex:1 1 auto;overflow-x:auto;scrollbar-width:none;min-width:0}
-  .tools::-webkit-scrollbar{display:none}
-  .sep{display:none}
-  .lbl-lg{display:none}.lbl-sm{display:inline}
+  #topbar{padding-left:calc(8px + env(safe-area-inset-left));padding-right:calc(8px + env(safe-area-inset-right));gap:6px}
   .btn{padding:6px 9px}
-  main{display:block}
-  #mapWrap{position:absolute;inset:0}
-  #panel{position:absolute;left:0;right:0;bottom:0;width:auto;height:var(--sheet-h);border-right:0;border-radius:16px 16px 0 0;
-    box-shadow:0 -4px 20px rgba(0,0,0,.18);transition:height .22s ease}
+  #panel{top:auto;right:0;width:auto;height:var(--sheet-h);padding-top:0;border-radius:16px 16px 0 0;
+    box-shadow:0 -4px 20px rgba(0,0,0,.18);transform:translateY(105%);transition:height .22s ease,transform .22s ease,visibility .22s}
   #panel.dragging{transition:none}
   #sheetHandle{display:flex}
-  .panel-head{padding-top:2px}
-  .map-fabs{bottom:calc(var(--sheet-h) + 12px)}
-  #toast{bottom:calc(var(--sheet-h) + 16px)}
+  .panel-head{padding-top:0}
   .acts .ic{width:32px;height:32px}
+  .card-photo{width:88px;height:88px}
 }
 /* タッチ端末：iPhone の Safari は 16px 未満の入力欄をタップすると画面を勝手に拡大し、
    元に戻らないため地図や一覧がずれる。入力欄の文字を 16px にして防ぐ */
@@ -228,41 +246,46 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
 </head>
 <body>
 <header id="topbar">
-  <div class="brand">📍 エリアピン一覧</div>
-  <div id="searchRow">
-    <div id="searchWrap">
-      <input type="search" id="searchInput" placeholder="住所・場所の名前で移動（Enter で一番上の候補へ）" autocomplete="off" enterkeyhint="search" disabled aria-label="住所・場所の検索" aria-autocomplete="list" aria-controls="searchSugg">
-      <ul class="sugg" id="searchSugg" role="listbox" hidden></ul>
-    </div>
-    <button class="btn" id="btnLocateTop" title="現在地に移動">◎ 現在地</button>
+  <button class="round" id="btnMenu" title="メニュー" aria-label="メニューを開く" aria-controls="drawer">☰</button>
+  <div id="searchWrap">
+    <input type="search" id="searchInput" placeholder="住所・場所の名前で移動" autocomplete="off" enterkeyhint="search" disabled aria-label="住所・場所の検索" aria-autocomplete="list" aria-controls="searchSugg">
+    <ul class="sugg" id="searchSugg" role="listbox" hidden></ul>
   </div>
-  <div class="group tools" role="toolbar" aria-label="エリア選択">
-    <button class="btn active" data-mode="viewport" title="地図に表示中の範囲のピンを一覧表示">表示範囲</button>
-    <button class="btn" data-mode="rect" title="ドラッグで四角を描く">▭ 矩形</button>
-    <button class="btn" data-mode="circle" title="中心からドラッグで円を描く">◯ 円</button>
-    <button class="btn" data-mode="polygon" title="クリックで頂点を置いて多角形を描く">⬠ 多角形</button>
-    <button class="btn" id="btnClearArea" disabled title="選択エリアを解除">解除</button>
-    <div class="menu">
-      <button class="btn" id="btnAreas"><span class="lbl-lg">保存エリア</span><span class="lbl-sm">保存</span> ▾</button>
-      <div class="menu-pop" id="areasMenu"></div>
+  <button class="round" id="btnLocateTop" title="現在地に移動" aria-label="現在地に移動">◎</button>
+</header>
+
+<!-- ☰ メニュー -->
+<div id="scrim" hidden></div>
+<nav id="drawer" aria-label="メニュー">
+  <div class="dr-head"><span>📍 エリアピン一覧</span><button type="button" class="ic" id="btnMenuClose" title="閉じる" aria-label="メニューを閉じる">✕</button></div>
+  <div class="dr-sec">
+    <div class="dr-title">一覧に出す範囲</div>
+    <div class="dr-grid tools" role="toolbar" aria-label="エリア選択">
+      <button class="btn active" data-mode="viewport" title="地図に表示中の範囲のピンを一覧表示">表示範囲</button>
+      <button class="btn" data-mode="rect" title="ドラッグで四角を描く">▭ 矩形を描く</button>
+      <button class="btn" data-mode="circle" title="中心からドラッグで円を描く">◯ 円を描く</button>
+      <button class="btn" data-mode="polygon" title="タップで頂点を置いて多角形を描く">⬠ 多角形を描く</button>
+      <button class="btn" id="btnClearArea" disabled title="選択エリアを解除">エリアを解除</button>
     </div>
   </div>
-  <div class="sep"></div>
-  <div class="group">
-    <button class="btn" id="btnImport" title="KML / KMZ / GeoJSON / CSV / JSON を読み込む"><span class="lbl-lg">インポート</span><span class="lbl-sm">読込</span></button>
-    <div class="menu">
-      <button class="btn" id="btnExport"><span class="lbl-lg">エクスポート</span><span class="lbl-sm">書出</span> ▾</button>
-      <div class="menu-pop" id="exportMenu">
-        <button class="menu-item" data-export="csv-all">CSV（すべてのピン）</button>
-        <button class="menu-item" data-export="csv-list">CSV（一覧に表示中のピン）</button>
-        <div class="menu-hr"></div>
-        <button class="menu-item" data-export="json">JSON バックアップ（全データ）</button>
-      </div>
+  <div class="dr-sec">
+    <div class="dr-title">保存エリア</div>
+    <div id="areasMenu"></div>
+  </div>
+  <div class="dr-sec">
+    <div class="dr-title">データ</div>
+    <button class="menu-item" id="btnImport" title="KML / KMZ / GeoJSON / CSV / JSON を読み込む">📂 ファイルから読み込む</button>
+    <div id="exportMenu">
+      <button class="menu-item" data-export="csv-all">⬇ CSV で書き出す（すべてのピン）</button>
+      <button class="menu-item" data-export="csv-list">⬇ CSV で書き出す（一覧に表示中のピン）</button>
+      <button class="menu-item" data-export="json">⬇ JSON バックアップ（全データ）</button>
     </div>
-    <button class="btn" id="btnSettings" title="設定（APIキー・アプリとして追加）">⚙</button>
     <input type="file" id="fileInput" accept=".kml,.kmz,.json,.geojson,.csv,.txt" hidden>
   </div>
-</header>
+  <div class="dr-sec">
+    <button class="menu-item" id="btnSettings">⚙ 設定（APIキー・アプリとして追加）</button>
+  </div>
+</nav>
 
 <main>
   <aside id="panel" aria-label="ピン一覧">
@@ -271,6 +294,7 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
       <div id="areaLabel">表示中の範囲</div>
       <div id="countLabel">0件のピン</div>
       <button class="btn sm" id="btnSaveArea" title="このエリアに名前を付けて保存">エリアを保存</button>
+      <button type="button" class="ic" id="btnListClose" title="一覧を閉じる" aria-label="一覧を閉じる">✕</button>
     </div>
     <form class="area-search" id="areaSearch" autocomplete="off">
       <input type="search" id="areaQuery" placeholder="表示中の範囲で場所を探す（例：ラーメン）" enterkeyhint="search" aria-label="エリアの中で場所を探す">
@@ -314,8 +338,9 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
     </div>
     <div class="map-fabs">
       <button class="fab on" id="btnAddMode" title="地図クリックでピン追加：ON">＋</button>
-      <button class="fab" id="btnLocate" title="現在地">◎</button>
     </div>
+    <button type="button" id="btnList">☰ 一覧 <b id="listCount">0件</b></button>
+    <div id="card" hidden></div>
     <div id="toast" role="status"></div>
     <div id="setup" hidden></div>
   </section>
@@ -419,7 +444,7 @@ const S = {
   myPos: null,
   draw: null,            // 描画中の状態
 };
-let map, infoWindow, geocoder, projOverlay, clusterer, ringMarker, meMarker, candMarker, AdvancedMarker;
+let map, geocoder, projOverlay, clusterer, ringMarker, meMarker, candMarker, AdvancedMarker;
 const markers = new Map(); // id -> {marker, el, dim}
 const hayCache = new WeakMap(); // ピン -> 検索用テキスト
 
@@ -626,8 +651,6 @@ async function initMap() {
     mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
     clickableIcons: true,
   });
-  infoWindow = new google.maps.InfoWindow({ maxWidth: 320 });
-  infoWindow.addListener('closeclick', () => { if (!S.hoverId) hideRing(); });
 
   // 画面座標 ⇔ 緯度経度 の変換用
   projOverlay = new google.maps.OverlayView();
@@ -822,7 +845,7 @@ function setArea(area, { fit = true, persist = true } = {}) {
     // 図形の中をクリックしても、地図クリック（ピン追加）と同じ扱いにする
     shape.addListener('click', e => onMapClick(e));
     S.shape = shape;
-    if (fit) map.fitBounds(areaBounds(area), 40);
+    if (fit) afterLayout(() => map.fitBounds(areaBounds(area), mapPad()));
   }
   updateAreaUI();
   if (persist) { S.settings.area = area; saveSettings(); }
@@ -870,7 +893,7 @@ function startDraw(type) {
   if (!map || !projOverlay.getProjection()) return;
   const prev = S.draw ? S.draw.prevArea : (S.area ? structuredClone(S.area) : null);
   cancelDraw(true);
-  infoWindow.close();
+  closeCard();
   S.draw = { type, prevArea: prev };
   removeShape();
   const hint = $('#drawHint'), txt = $('#drawHintText');
@@ -977,13 +1000,13 @@ async function onMapClick(e) {
   closeMenus();
   // POI（お店など）をクリックした場合
   if (e.placeId) {
-    if (!S.settings.addMode) return; // 追加モードOFFなら Google 標準の吹き出し
-    e.stop?.();
+    e.stop?.(); // Google 標準の吹き出しの代わりに、写真付きのカードを出す
     showPlaceCandidate({ placeId: e.placeId, latLng: e.latLng });
     return;
   }
+  // カードが開いていれば、まず閉じるだけ（いきなりピン追加にしない）
+  if (cardOpen()) { closeCard(); return; }
   if (!S.settings.addMode || !e.latLng) return;
-  if (infoWindow.isOpen ?? infoWindow.getMap()) { infoWindow.close(); hideRing(); clearSelection(); return; }
   openPinForm(null, { lat: e.latLng.lat(), lng: e.latLng.lng() });
 }
 
@@ -1078,7 +1101,7 @@ async function searchEnter(raw) {
   // 候補が出ない入力（長い住所など）はテキスト検索で探す
   try {
     toast('検索中…', 0);
-    const { places } = await SEARCH.lib.Place.searchByText({ textQuery: text, fields: ['displayName', 'formattedAddress', 'location', 'websiteURI', 'viewport'], maxResultCount: 1, language: 'ja' });
+    const { places } = await SEARCH.lib.Place.searchByText({ textQuery: text, fields: [...PLACE_FIELDS, 'viewport'], maxResultCount: 1, language: 'ja' });
     if (!places?.length) { toast(`「${text}」は見つかりませんでした`); return; }
     $('#toast').classList.remove('show');
     closeSugg(); $('#searchInput').blur();
@@ -1111,50 +1134,91 @@ async function selectSuggestion(s) {
 }
 function placesError(err) { console.error(err); toast('場所の情報を取得できませんでした。Places API (New) が有効か確認してください', 5000); }
 async function fetchAndShowPlace(place) {
-  await place.fetchFields({ fields: ['displayName', 'formattedAddress', 'location', 'websiteURI', 'viewport'] });
+  await place.fetchFields({ fields: [...PLACE_FIELDS, 'viewport'] });
   showPlaceOnMap(place);
+}
+/* 場所の情報として取り出す項目（写真・評価はカード用。写真の画像は開いたときに1枚だけ読み込む） */
+const PLACE_FIELDS = ['displayName', 'formattedAddress', 'location', 'websiteURI', 'photos', 'rating', 'userRatingCount'];
+function placeToCand(p) {
+  // 住所で検索すると、名前が番地の一部（例：「２」）だけになることがあるので住所全体を使う
+  let name = p.displayName || '';
+  if (!name || /^[\d０-９\-−‐ー－丁目番地号の\s]+$/.test(name)) name = p.formattedAddress || name;
+  return { id: p.id || '', name, address: p.formattedAddress || '', url: p.websiteURI || '',
+    lat: p.location.lat(), lng: p.location.lng(), photo: p.photos?.[0] || null, rating: p.rating ?? null, ratingCount: p.userRatingCount ?? 0 };
 }
 function showPlaceOnMap(place) {
   if (!place.location) return;
-  // 住所で検索すると、名前が番地の一部（例：「２」）だけになることがあるので住所全体を使う
-  let name = place.displayName || '';
-  if (!name || /^[\d０-９\-−‐ー－丁目番地号の\s]+$/.test(name)) name = place.formattedAddress || name;
-  // スマホでは下部シートに隠れないよう、シートの高さぶん余白をとって表示する
-  const sheet = isMobile() ? $('#panel').offsetHeight : 0;
-  if (place.viewport) map.fitBounds(place.viewport, { top: 20, left: 20, right: 20, bottom: sheet + 20 });
-  else { map.setZoom(17); map.panTo(place.location); if (sheet) map.panBy(0, Math.round(sheet / 2)); }
-  showCandidate({ name, address: place.formattedAddress || '', url: place.websiteURI || '',
-    lat: place.location.lat(), lng: place.location.lng() });
+  showCandidate(placeToCand(place));
+  afterLayout(() => {
+    if (place.viewport) map.fitBounds(place.viewport, mapPad(20));
+    else { map.setZoom(17); map.panTo(place.location); }
+  });
 }
 async function showPlaceCandidate({ placeId, latLng }) {
   try {
     const { Place } = await google.maps.importLibrary('places');
     const place = new Place({ id: placeId });
-    await place.fetchFields({ fields: ['displayName', 'formattedAddress', 'location', 'websiteURI'] });
-    const loc = place.location || latLng;
-    showCandidate({ name: place.displayName || '', address: place.formattedAddress || '', url: place.websiteURI || '', lat: loc.lat(), lng: loc.lng() });
+    await place.fetchFields({ fields: PLACE_FIELDS });
+    const c = placeToCand({ ...place, id: place.id, displayName: place.displayName, formattedAddress: place.formattedAddress,
+      websiteURI: place.websiteURI, photos: place.photos, rating: place.rating, userRatingCount: place.userRatingCount, location: place.location || latLng });
+    showCandidate(c);
   } catch (err) {
     console.warn(err);
     openPinForm(null, { lat: latLng.lat(), lng: latLng.lng() });
   }
 }
-/* opts.marker=false：候補マーカーを出さない（エリア検索の番号マーカーに吹き出しだけ付けるとき） */
-function showCandidate(c, { marker = true, offset = -36 } = {}) {
-  if (!marker) hideCandidate();
-  else if (!candMarker) {
-    const el = document.createElement('div'); el.className = 'cand';
-    el.innerHTML = `<svg width="28" height="36" viewBox="0 0 26 34"><path d="M13 33C13 33 1.5 19.8 1.5 12.6A11.5 11.5 0 0 1 24.5 12.6C24.5 19.8 13 33 13 33Z" fill="#5f6368" stroke="#fff" stroke-width="2" stroke-dasharray="3 2"/><text x="13" y="17" font-size="13" text-anchor="middle" fill="#fff" font-weight="700">?</text></svg>`;
-    candMarker = new AdvancedMarker({ content: el, zIndex: 95000 });
+/* opts.marker=false：候補マーカーを出さない（エリア検索の番号マーカーに付けるとき） */
+function showCandidate(c, { marker = true } = {}) {
+  let photo = '', attr = '';
+  if (c.photo) {
+    try {
+      photo = `<div class="card-photo"><img src="${esc(c.photo.getURI({ maxWidth: 400, maxHeight: 400 }))}" alt=""></div>`;
+      const a = c.photo.authorAttributions?.[0];
+      if (a?.displayName) attr = `<div class="card-attr">写真：${a.uri ? `<a href="${esc(a.uri)}" target="_blank" rel="noopener">${esc(a.displayName)}</a>` : esc(a.displayName)}</div>`;
+    } catch (err) { console.warn(err); photo = ''; }
   }
-  if (marker) { candMarker.position = { lat: c.lat, lng: c.lng }; candMarker.map = map; }
-  const div = document.createElement('div'); div.className = 'iw';
-  div.innerHTML = `<div class="iw-title">${esc(c.name || '選択した地点')}</div><div class="iw-addr">${esc(c.address)}</div>
-    <div class="iw-acts"><button type="button" class="btn primary sm" data-act="add">＋ ピンとして追加</button>
-    ${c.id ? `<a class="btn sm" href="${esc(gmapsPlaceUrl(c))}" target="_blank" rel="noopener">Googleマップで見る</a>` : ''}</div>`;
-  div.querySelector('[data-act=add]').onclick = () => { infoWindow.close(); openPinForm(null, c); };
-  infoWindow.setOptions({ content: div, position: { lat: c.lat, lng: c.lng }, pixelOffset: new google.maps.Size(0, offset) });
-  infoWindow.open({ map });
-  const off = infoWindow.addListener('closeclick', () => { if (candMarker) candMarker.map = null; off.remove(); });
+  const rating = c.rating != null ? `<div class="card-rating">★ ${(+c.rating).toFixed(1)} <small>(${(+c.ratingCount || 0).toLocaleString()}件)</small></div>` : '';
+  const added = S.pins.some(p => haversine(p, c) < DUP_DISTANCE_M);
+  const html = `${photo}<div class="card-body">
+    <div class="card-title">${esc(c.name || '選択した地点')}${added ? '<span class="badge">登録済み</span>' : ''}</div>
+    ${rating}<div class="card-addr">${esc(c.address)}</div>
+    <div class="card-acts"><button type="button" class="btn primary sm" data-act="add">＋ ピンとして追加</button>
+    ${c.id ? `<a class="btn sm" href="${esc(gmapsPlaceUrl(c))}" target="_blank" rel="noopener">Googleマップで見る</a>` : ''}
+    ${isUrl(c.url) ? `<a class="btn sm" href="${esc(c.url)}" target="_blank" rel="noopener">Webサイト</a>` : ''}</div>
+    ${attr}</div>`;
+  if (marker) resetCardSelection(); // 検索・地図のお店から開くときは、前に選んでいたピンや結果の選択を外す
+  const card = openCard(html);
+  card.querySelector('[data-act=add]').onclick = () => { closeCard(); openPinForm(null, c); };
+  if (marker) {
+    if (!candMarker) {
+      const el = document.createElement('div'); el.className = 'cand';
+      el.innerHTML = `<svg width="28" height="36" viewBox="0 0 26 34"><path d="M13 33C13 33 1.5 19.8 1.5 12.6A11.5 11.5 0 0 1 24.5 12.6C24.5 19.8 13 33 13 33Z" fill="#5f6368" stroke="#fff" stroke-width="2" stroke-dasharray="3 2"/><text x="13" y="17" font-size="13" text-anchor="middle" fill="#fff" font-weight="700">?</text></svg>`;
+      candMarker = new AdvancedMarker({ content: el, zIndex: 95000 });
+    }
+    candMarker.position = { lat: c.lat, lng: c.lng }; candMarker.map = map;
+  }
+}
+/* カード：地図の下に開き、開いているぶん地図を縮める（選択状態の切り替えは呼び出し側で行う） */
+function openCard(html) {
+  const card = $('#card');
+  card.innerHTML = `<div class="card-in">${html}<button type="button" class="ic card-close" data-act="close" title="閉じる" aria-label="閉じる">✕</button></div>`;
+  card.querySelector('[data-act=close]').onclick = closeCard;
+  card.hidden = false; card.scrollTop = 0;
+  if (isMobile()) closeList(); // スマホでは一覧を閉じて地図を見せる
+  updateLayout();
+  return card;
+}
+function resetCardSelection() {
+  hideCandidate();
+  if (S.selectedId) { clearSelection(); hideRing(); }
+  if (AREA_SEARCH.active >= 0) { AREA_SEARCH.active = -1; $$('#list .row[data-place].sel').forEach(el => el.classList.remove('sel')); }
+}
+function closeCard() {
+  const card = $('#card');
+  if (card.hidden) return;
+  card.hidden = true; card.innerHTML = '';
+  resetCardSelection();
+  updateLayout();
 }
 function hideCandidate() { if (candMarker) candMarker.map = null; }
 
@@ -1180,12 +1244,12 @@ async function runAreaSearch(q) {
     const { Place } = await google.maps.importLibrary('places');
     const { places = [] } = await Place.searchByText({
       textQuery: q, locationRestriction: bounds, maxResultCount: 20, language: 'ja',
-      fields: ['id', 'displayName', 'formattedAddress', 'location', 'websiteURI'],
+      fields: ['id', ...PLACE_FIELDS],
     });
     if (seq !== AREA_SEARCH.seq) return;
     const contains = makeContains(area);
     const results = places.filter(p => p.location)
-      .map(p => ({ id: p.id, name: p.displayName || p.formattedAddress || '', address: p.formattedAddress || '', url: p.websiteURI || '', lat: p.location.lat(), lng: p.location.lng() }))
+      .map(placeToCand)
       .filter(contains);
     $('#toast').classList.remove('show');
     showAreaResults(q, results);
@@ -1199,7 +1263,7 @@ function clearAreaResultMarkers() {
 }
 function showAreaResults(q, results) {
   clearAreaResultMarkers();
-  infoWindow.close();
+  closeCard();
   AREA_SEARCH.query = q; AREA_SEARCH.results = results;
   AREA_SEARCH.markers = results.map((r, i) => {
     const el = document.createElement('div'); el.className = 'pr'; el.textContent = i + 1;
@@ -1210,7 +1274,7 @@ function showAreaResults(q, results) {
     m.addListener('click', onClick);
     return m;
   });
-  if (isMobile() && S.sheet === 'peek') setSheet('half');
+  openList(); // 結果の一覧を見せる
   renderList();
   $('#list').scrollTop = 0;
 }
@@ -1219,7 +1283,7 @@ function clearAreaSearch({ keepText = false } = {}) {
   AREA_SEARCH.seq++; AREA_SEARCH.query = '';
   clearAreaResultMarkers();
   if (!keepText) $('#areaQuery').value = '';
-  infoWindow?.close();
+  closeCard();
   renderList();
 }
 function openAreaResult(i, { pan = false, fromMap = false } = {}) {
@@ -1227,14 +1291,8 @@ function openAreaResult(i, { pan = false, fromMap = false } = {}) {
   clearSelection(); hideRing();
   AREA_SEARCH.active = i;
   $$('#list .row[data-place]').forEach(el => el.classList.toggle('sel', +el.dataset.place === i));
-  if (pan) {
-    map.panTo({ lat: r.lat, lng: r.lng });
-    if (isMobile()) {
-      if ($('#panel').offsetHeight > innerHeight * .6) setSheet('half');
-      map.panBy(0, Math.round($('#panel').offsetHeight / 2));
-    }
-  }
-  showCandidate(r, { marker: false, offset: -14 });
+  showCandidate(r, { marker: false });
+  if (pan) map.panTo({ lat: r.lat, lng: r.lng });
   if (fromMap) $(`#list .row[data-place="${i}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 function placeRowHtml(r, i, origin) {
@@ -1335,6 +1393,7 @@ function renderList() {
   const list = $('#list');
   const n = S.rows.length;
   $('#countLabel').textContent = `${n.toLocaleString()}件のピン`;
+  $('#listCount').textContent = AREA_SEARCH.query ? `検索結果 ${AREA_SEARCH.results.length}件` : `${n.toLocaleString()}件`;
   const scroll = list.scrollTop;
   // エリア検索の結果があれば、自分のピンより上に表示する
   const places = areaResultsHtml();
@@ -1396,7 +1455,7 @@ function hoverPin(id) {
   if (S.hoverId) { setMarkerHighlight(S.hoverId, false); $(`#list .row[data-id="${CSS.escape(S.hoverId)}"]`)?.classList.remove('hover'); }
   S.hoverId = id;
   if (id) { setMarkerHighlight(id, true); showRing(S.pinById.get(id)); }
-  else if (S.selectedId && (infoWindow.isOpen ?? true)) { setMarkerHighlight(S.selectedId, true); showRing(S.pinById.get(S.selectedId)); }
+  else if (S.selectedId && cardOpen()) { setMarkerHighlight(S.selectedId, true); showRing(S.pinById.get(S.selectedId)); }
   else hideRing();
 }
 function clearSelection() {
@@ -1412,36 +1471,26 @@ function selectPin(id, { fromMap = false, pan = false } = {}) {
   setMarkerHighlight(id, true);
   showRing(pin);
   $(`#list .row[data-id="${CSS.escape(id)}"]`)?.classList.add('sel');
-  if (pan) {
-    const z = Math.max(map.getZoom(), 16);
-    map.setZoom(z); map.panTo({ lat: pin.lat, lng: pin.lng });
-    if (isMobile()) {
-      const panel = $('#panel');
-      if (panel.offsetHeight > innerHeight * .6) setSheet('half');
-      map.panBy(0, Math.round($('#panel').offsetHeight / 2));
-    }
-  }
   openInfo(pin);
+  if (pan) { map.setZoom(Math.max(map.getZoom(), 16)); map.panTo({ lat: pin.lat, lng: pin.lng }); }
   if (fromMap) scrollRowIntoView(id);
 }
 function openInfo(pin) {
-  const div = document.createElement('div'); div.className = 'iw';
   const tags = pin.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('');
-  div.innerHTML = `<div class="iw-title">${esc(pin.name)}</div>
-    ${pin.address ? `<div class="iw-addr">${esc(pin.address)}</div>` : ''}
-    ${tags ? `<div class="iw-tags">${tags}</div>` : ''}
-    ${pin.memo ? `<div class="iw-memo">${esc(pin.memo)}</div>` : ''}
-    ${isUrl(pin.url) ? `<div class="iw-url"><a href="${esc(pin.url)}" target="_blank" rel="noopener">${esc(pin.url)}</a></div>` : ''}
-    <div class="iw-addr">登録日：${esc(pin.date)}</div>
-    <div class="iw-acts">
+  const card = openCard(`<div class="card-body">
+    <div class="card-title"><span class="dot" style="display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;background:${esc(pin.color || '#ea4335')}"></span>${esc(pin.name)}</div>
+    ${pin.address ? `<div class="card-addr">${esc(pin.address)}</div>` : ''}
+    ${tags ? `<div class="card-tags">${tags}</div>` : ''}
+    ${pin.memo ? `<div class="card-memo">${esc(pin.memo)}</div>` : ''}
+    ${isUrl(pin.url) ? `<div class="card-url"><a href="${esc(pin.url)}" target="_blank" rel="noopener">${esc(pin.url)}</a></div>` : ''}
+    <div class="card-addr">登録日：${esc(pin.date)}</div>
+    <div class="card-acts">
       <button type="button" class="btn sm" data-act="edit">編集</button>
       <button type="button" class="btn sm danger" data-act="del">削除</button>
       <a class="btn sm" href="${gmapsDirUrl(pin)}" target="_blank" rel="noopener">Googleマップで開く</a>
-    </div>`;
-  div.querySelector('[data-act=edit]').onclick = () => openPinForm(pin);
-  div.querySelector('[data-act=del]').onclick = () => deletePin(pin.id);
-  infoWindow.setOptions({ content: div, position: { lat: pin.lat, lng: pin.lng }, pixelOffset: new google.maps.Size(0, -36) });
-  infoWindow.open({ map, shouldFocus: false });
+    </div></div>`);
+  card.querySelector('[data-act=edit]').onclick = () => openPinForm(pin);
+  card.querySelector('[data-act=del]').onclick = () => deletePin(pin.id);
 }
 
 /* =====================================================================
@@ -1524,7 +1573,7 @@ async function deletePin(id) {
   if (!ok) return;
   S.pins = S.pins.filter(p => p.id !== id); S.pinById.delete(id);
   removePinMarker(id);
-  if (S.selectedId === id) { S.selectedId = null; infoWindow.close(); hideRing(); }
+  if (S.selectedId === id) closeCard();
   if (S.hoverId === id) S.hoverId = null;
   savePins(); rebuildFilterOptions(); refresh();
   if ($('#pinDialog').open) $('#pinDialog').close();
@@ -1571,7 +1620,6 @@ async function onAreasMenuClick(e) {
   const a = S.areas.find(x => x.id === id); if (!a) return;
   if (act === 'load') { closeMenus(); cancelDraw(true); setArea(structuredClone(a), { fit: true }); toast(`「${a.name}」を呼び出しました`); }
   if (act === 'del') {
-    closeMenus();
     if (!(await confirmDlg('保存エリアを削除', `「${esc(a.name)}」を削除しますか？`, '削除する', true))) return;
     S.areas = S.areas.filter(x => x.id !== id); saveAreas(); renderAreasMenu();
   }
@@ -1590,7 +1638,6 @@ function locate({ pan = true } = {}) {
       if (pan && map) {
         if (map.getZoom() < 15) map.setZoom(15);
         map.panTo(S.myPos);
-        if (isMobile()) map.panBy(0, Math.round($('#panel').offsetHeight / 2)); // 下部シートに隠れないようにずらす
       }
       toast('現在地を表示しました');
       scheduleRefresh();
@@ -1862,7 +1909,7 @@ async function mergeImported({ pins: raw, missing = [], note = '' }, fileName) {
   savePins(); buildAllMarkers(); rebuildFilterOptions();
   if (toAdd.length && map) {
     const b = new google.maps.LatLngBounds(); toAdd.forEach(p => b.extend(p));
-    if (!S.area) map.fitBounds(b, 40);
+    if (!S.area) map.fitBounds(b, mapPad());
   }
   refresh();
   await ask({ title: '読み込み完了', html: `「${esc(fileName)}」から <b>${toAdd.length}件</b> のピンを追加しました。${dups.length && toAdd.length < incoming.length ? `<br>重複 ${dups.length}件はスキップしました。` : ''}${note ? `<br><small style="color:var(--sub)">${esc(note)}</small>` : ''}` });
@@ -1882,7 +1929,7 @@ async function restoreBackup(obj) {
     S.pins = pins; S.areas = areas.map(a => ({ ...a, id: a.id || uid() }));
     S.pinById = new Map(S.pins.map(p => [p.id, p]));
     savePins(); saveAreas(); buildAllMarkers(); rebuildFilterOptions(); renderAreasMenu();
-    clearSelection(); infoWindow?.close(); hideRing();
+    closeCard(); clearSelection(); hideRing();
     refresh(); toast(`復元しました（ピン ${pins.length}件）`);
   } else {
     const names = new Set(S.areas.map(a => a.name));
@@ -1924,17 +1971,43 @@ async function loadSample() {
 }
 
 /* =====================================================================
- * スマホ用ボトムシート
+ * 画面の構成：地図は常に全画面。一覧・カード・メニューは必要なときだけ開く
+ *  - 一覧：PC は左、スマホは下から（つまみのタップで半分⇔全画面、下へドラッグで閉じる）
+ *  - 開いている一覧・カードのぶん地図を縮める（Google のロゴや選んだ場所が隠れないように）
  * ===================================================================== */
 function sheetHeights() {
   const top = $('#topbar').offsetHeight;
-  return { peek: 150, half: Math.round(innerHeight * .45), full: innerHeight - top - 8 };
+  return { half: Math.round(innerHeight * .5), full: innerHeight - top - 8 };
+}
+const isListOpen = () => document.body.classList.contains('list-open');
+const cardOpen = () => !$('#card').hidden;
+function updateLayout() {
+  const mob = isMobile(), root = document.documentElement.style;
+  root.setProperty('--top-h', $('#topbar').offsetHeight + 'px');
+  root.setProperty('--left-ui', !mob && isListOpen() ? $('#panel').offsetWidth + 'px' : '0px');
+  const bottom = cardOpen() ? $('#card').offsetHeight : (mob && isListOpen() ? sheetHeights()[S.sheet] || 0 : 0);
+  root.setProperty('--bottom-ui', bottom + 'px');
+  document.body.classList.toggle('card-open', cardOpen());
 }
 function setSheet(state) {
-  const h = sheetHeights()[state] || sheetHeights().half;
-  document.documentElement.style.setProperty('--sheet-h', h + 'px');
-  S.sheet = state;
+  S.sheet = state === 'full' ? 'full' : 'half';
+  document.documentElement.style.setProperty('--sheet-h', sheetHeights()[S.sheet] + 'px');
+  updateLayout();
 }
+function openList(state) {
+  if (isMobile()) { closeCard(); setSheet(state || (isListOpen() ? S.sheet : 'half')); }
+  document.body.classList.add('list-open');
+  updateLayout();
+}
+function closeList() {
+  if (!isListOpen()) return;
+  document.body.classList.remove('list-open');
+  updateLayout();
+}
+/* 地図を動かす前に、地図の大きさの変化を Google Maps に反映させる */
+const afterLayout = fn => setTimeout(fn, 80);
+/* fitBounds の余白：上の検索欄のぶんを空ける */
+const mapPad = (p = 40) => ({ top: $('#topbar').offsetHeight + 8, left: p, right: p, bottom: p });
 (function setupSheet() {
   const handle = $('#sheetHandle'), panel = $('#panel');
   let startY, startH, moved;
@@ -1946,30 +2019,36 @@ function setSheet(state) {
   handle.addEventListener('pointermove', e => {
     if (startY == null) return;
     const dy = startY - e.clientY; if (Math.abs(dy) > 4) moved = true;
-    const { peek, full } = sheetHeights();
-    document.documentElement.style.setProperty('--sheet-h', Math.max(peek * .6, Math.min(full, startH + dy)) + 'px');
+    const { full } = sheetHeights();
+    document.documentElement.style.setProperty('--sheet-h', Math.max(60, Math.min(full, startH + dy)) + 'px');
   });
   const end = () => {
     if (startY == null) return;
     panel.classList.remove('dragging');
     const hs = sheetHeights();
-    if (!moved) setSheet(S.sheet === 'peek' ? 'half' : S.sheet === 'half' ? 'full' : 'peek');
+    if (!moved) setSheet(S.sheet === 'half' ? 'full' : 'half');
     else {
       const h = panel.offsetHeight;
-      setSheet(Object.entries(hs).sort((a, b) => Math.abs(a[1] - h) - Math.abs(b[1] - h))[0][0]);
+      if (h < hs.half * .6) { closeList(); document.documentElement.style.setProperty('--sheet-h', hs.half + 'px'); }
+      else setSheet(Math.abs(h - hs.half) < Math.abs(h - hs.full) ? 'half' : 'full');
     }
     startY = null;
   };
   handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
-  addEventListener('resize', debounce(() => { if (isMobile()) setSheet(S.sheet || 'half'); }, 150));
-  if (isMobile()) setSheet('half');
+  addEventListener('resize', debounce(() => { if (isMobile() && isListOpen()) setSheet(S.sheet); else updateLayout(); }, 150));
+  new ResizeObserver(() => updateLayout()).observe($('#card'));
+  S.sheet = 'half';
+  updateLayout();
 })();
+
+/* ☰ メニュー */
+function openDrawer() { renderAreasMenu(); $('#drawer').classList.add('open'); $('#scrim').hidden = false; }
+function closeDrawer() { $('#drawer').classList.remove('open'); $('#scrim').hidden = true; }
 
 /* =====================================================================
  * イベント設定
  * ===================================================================== */
-function closeMenus() { $$('.menu-pop.open').forEach(m => m.classList.remove('open')); }
-function toggleMenu(id) { const m = $(id); const open = !m.classList.contains('open'); closeMenus(); if (open) m.classList.add('open'); }
+function closeMenus() { closeDrawer(); }
 
 function bindUI() {
   // エリアツール
@@ -1988,8 +2067,13 @@ function bindUI() {
   $('#radiusVal').addEventListener('input', debounce(applyRadiusInput, 300));
   $('#radiusVal').addEventListener('change', applyRadiusInput);
   $('#radiusUnit').addEventListener('change', applyRadiusInput);
-  $('#btnAreas').onclick = e => { e.stopPropagation(); renderAreasMenu(); toggleMenu('#areasMenu'); };
-  $('#areasMenu').addEventListener('click', e => { e.stopPropagation(); onAreasMenuClick(e); });
+  $('#areasMenu').addEventListener('click', onAreasMenuClick);
+  // ☰ メニュー・一覧・カード
+  $('#btnMenu').onclick = openDrawer;
+  $('#btnMenuClose').onclick = closeDrawer;
+  $('#scrim').onclick = closeDrawer;
+  $('#btnList').onclick = () => openList();
+  $('#btnListClose').onclick = closeList;
   $('#btnSaveArea').onclick = saveCurrentArea;
   $('#areaSearch').addEventListener('submit', e => {
     e.preventDefault();
@@ -2005,7 +2089,6 @@ function bindUI() {
   if (isIOS()) $('#fileInput').removeAttribute('accept');
   $('#btnImport').onclick = () => { closeMenus(); $('#fileInput').click(); };
   $('#fileInput').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await importFile(f); };
-  $('#btnExport').onclick = e => { e.stopPropagation(); toggleMenu('#exportMenu'); };
   $('#exportMenu').addEventListener('click', e => {
     const k = e.target.closest('[data-export]')?.dataset.export; if (!k) return;
     closeMenus();
@@ -2013,7 +2096,6 @@ function bindUI() {
     if (k === 'csv-list') exportCSV(S.rows.map(r => r.pin), 'list');
     if (k === 'json') exportJSON();
   });
-  document.addEventListener('click', e => { if (!e.target.closest('.menu')) closeMenus(); });
   // ファイルのドラッグ＆ドロップでもインポート
   document.addEventListener('dragover', e => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
   document.addEventListener('drop', e => { const f = e.dataTransfer?.files?.[0]; if (f) { e.preventDefault(); importFile(f); } });
@@ -2070,7 +2152,6 @@ function bindUI() {
   if (S.settings.addMode == null) S.settings.addMode = true;
   syncAdd();
   addBtn.onclick = () => { S.settings.addMode = !S.settings.addMode; saveSettings(); syncAdd(); toast(`地図クリックでのピン追加を${S.settings.addMode ? 'ON' : 'OFF'}にしました`); };
-  $('#btnLocate').onclick = () => locate();
   $('#btnLocateTop').onclick = () => locate();
 
   // ピン編集フォーム
@@ -2087,7 +2168,13 @@ function bindUI() {
 
   // キーボード
   document.addEventListener('keydown', e => {
-    if (!S.draw || document.querySelector('dialog[open]')) return;
+    if (document.querySelector('dialog[open]')) return;
+    if (!S.draw) {
+      if (e.key === 'Escape' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+        if ($('#drawer').classList.contains('open')) closeDrawer(); else if (cardOpen()) closeCard(); else closeList();
+      }
+      return;
+    }
     if (e.key === 'Escape') cancelDraw();
     if (e.key === 'Enter' && S.draw.type === 'polygon') finishPolygon();
     if (e.key === 'Backspace' && S.draw.type === 'polygon' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); undoPolygon(); }
