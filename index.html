@@ -211,6 +211,11 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
   #toast{bottom:calc(var(--sheet-h) + 16px)}
   .acts .ic{width:32px;height:32px}
 }
+/* タッチ端末：iPhone の Safari は 16px 未満の入力欄をタップすると画面を勝手に拡大し、
+   元に戻らないため地図や一覧がずれる。入力欄の文字を 16px にして防ぐ */
+@media (pointer: coarse){
+  input,select,textarea{font-size:16px}
+}
 </style>
 </head>
 <body>
@@ -442,6 +447,7 @@ function fmtDist(m) {
 }
 function gmapsDirUrl(p) { return `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`; }
 function isMobile() { return matchMedia('(max-width: 768px)').matches; }
+function isIOS() { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
 let toastTimer;
 function toast(msg, ms = 2600) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
@@ -1862,6 +1868,9 @@ function bindUI() {
   $('#btnSaveArea').onclick = saveCurrentArea;
 
   // インポート／エクスポート
+  // iPhone / iPad は .kml / .kmz / .geojson などの拡張子を知らないため、accept を付けたままだと
+  // ファイル選択画面でそれらが灰色になって選べない。iOS では accept を外してすべてのファイルを選べるようにする
+  if (isIOS()) $('#fileInput').removeAttribute('accept');
   $('#btnImport').onclick = () => { closeMenus(); $('#fileInput').click(); };
   $('#fileInput').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await importFile(f); };
   $('#btnExport').onclick = e => { e.stopPropagation(); toggleMenu('#exportMenu'); };
@@ -1953,7 +1962,7 @@ addEventListener('appinstalled', () => { deferredInstall = null; toast('アプ�
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 function renderInstallArea() {
   const box = $('#installArea'); if (!box) return;
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const ios = isIOS();
   if (isStandalone()) box.innerHTML = '<p class="hint" style="margin:0">アプリとして起動しています。</p>';
   else if (!location.protocol.startsWith('http')) box.innerHTML = '<p class="hint" style="margin:0">アプリとして追加するには、https で公開された URL（または http://localhost）で開いてください。</p>';
   else if (deferredInstall) { box.innerHTML = '<button type="button" class="btn primary" id="btnInstall">📲 ホーム画面／デスクトップに追加</button>';
