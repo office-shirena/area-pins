@@ -234,6 +234,8 @@ dialog::backdrop{background:rgba(0,0,0,.35)}
   #panel.dragging{transition:none}
   #sheetHandle{display:flex}
   .panel-head{padding-top:0}
+  /* エリア検索の結果を出している間は、ピン用の絞り込みを隠して結果を広く見せる */
+  body.area-results .filters{display:none}
   .acts .ic{width:32px;height:32px}
   .card-photo{width:88px;height:88px}
 }
@@ -1395,6 +1397,7 @@ function renderList() {
   $('#countLabel').textContent = `${n.toLocaleString()}件のピン`;
   $('#listCount').textContent = AREA_SEARCH.query ? `検索結果 ${AREA_SEARCH.results.length}件` : `${n.toLocaleString()}件`;
   const scroll = list.scrollTop;
+  document.body.classList.toggle('area-results', !!AREA_SEARCH.query);
   // エリア検索の結果があれば、自分のピンより上に表示する
   const places = areaResultsHtml();
   const pinsHead = places ? `<li class="list-head"><span class="grow">あなたのピン ${n.toLocaleString()}件</span></li>` : '';
